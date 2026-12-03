@@ -310,7 +310,7 @@ test("website cards: the command's card, a tap on it, and the live tracker it tu
   const list = (await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "tools/list" }, me)).json()).result.tools;
   assert.deepEqual(list.find((t) => t.name === "request_movie")._meta, { ui: { resourceUri: "ui://mediahub-bot/card.html" } });
   assert.equal(list.find((t) => t.name === "press_button")._meta, undefined);
-  assert.equal(list.find((t) => t.name === "find_title")._meta, undefined);
+  assert.deepEqual(list.find((t) => t.name === "find_title")._meta, { ui: { resourceUri: "ui://mediahub-bot/card.html" } }, "look-ups have cards too");
   const discord = (await env.ai.botTools.list({ id: "x", where: "dm", ownerId: "u1", ownerName: "u1" })).find((t) => t.name === "request_movie");
   assert.equal(discord._meta, undefined, "Discord conversations don't get the card app");
 
@@ -398,4 +398,77 @@ test("website cards: an unlinked account can't tap, and an admin can look", asyn
   const r = await read(env, web(env, "w1"), `mediahub://press/${id}?button=seerr:movie:603&n=abcdef123456`);
   assert.match(r.error, /isn't linked to a Discord member yet/);
   assert.equal((await read(env, web(env, "w1"), "mediahub://nothing/here")).rpcError.code, -32002);
+});
+
+// ---- look-up cards on the website --------------------------------------------------------
+
+const cardOf = (result) => result._meta["mediahub/cards"].cards[0];
+
+test("look-up cards: library search with Plex posters and a Watch link; find_title with Request buttons", async () => {
+  const env = await setup();
+  const me = web(env, "w1"); // not linked: look-ups still get cards
+  const lib = await callTool(env, me, "library_search", { query: "heat" });
+  assert.match(lib.content[0].text, /Best match: Heat \(1995\) is on Plex/);
+  assert.match(lib.content[0].text, /They see this as a card in the chat/);
+  const card = cardOf(lib).card;
+  assert.match(card.content, /On Plex, matching \*\*heat\*\*/);
+  assert.equal(card.embeds[0].title, "🎬 Heat (1995)");
+  assert.match(card.embeds[0].description, /✅ \*\*On Plex\*\* · Movies · 1080p · added <t:\d+:R>/);
+  assert.match(card.embeds[0].thumbnail, /^data:image\/jpeg;base64,/, "the Plex poster, inlined");
+  const watch = card.rows[0].buttons[0];
+  assert.match(watch.url, /^https:\/\/app\.plex\.tv\/desktop\/#!\/server\/abc123\/details\?key=/);
+  // Not on Plex: a way to go and request it.
+  const none = cardOf(await callTool(env, me, "library_search", { query: "zzz nothing" })).card;
+  assert.equal(none.embeds[0].title, "❌ Not on Plex");
+  assert.equal(none.rows[0].buttons[0].id, "aiw:find:zzz nothing");
+
+  const found = cardOf(await callTool(env, me, "find_title", { query: "matrix" })).card;
+  assert.match(found.content, /Matches for \*\*matrix\*\*/);
+  const ids = found.rows.flatMap((r) => r.buttons.map((b) => b.id ?? b.url));
+  assert.ok(ids.includes("seerr:movie:603"), "Request for one that isn't requested");
+  assert.ok(ids.includes("aiw:status:movie:603"), "and Details");
+  assert.equal(found.embeds[0].thumbnail, "https://image.tmdb.org/t/p/w342/m.jpg");
+  // Discord conversations still get plain text.
+  const dm = await env.ai.botTools.call({ id: "d", where: "dm", ownerId: "u1", ownerName: "u1" }, "library_search", { query: "heat" });
+  assert.equal(dm._meta, undefined);
+});
+
+test("look-up cards: tapping Details adds the title's card under it; Request turns the card into the tracker", async () => {
+  const env = await setup();
+  await linked(env, "w1", "u1");
+  const me = web(env, "w1");
+  const found = cardOf(await callTool(env, me, "find_title", { query: "matrix" }));
+  const details = await read(env, me, `mediahub://press/${found.card.id}?button=${encodeURIComponent("aiw:status:movie:603")}&n=details-tap-1`);
+  assert.equal(details.error, undefined, details.error);
+  const child = details.card.children.at(-1);
+  assert.match(child.embeds[0].title, /The Matrix/);
+  assert.ok(child.embeds[0].fields?.some((f) => f.name === "What's going on"));
+  const tapped = await read(env, me, `mediahub://press/${found.card.id}?button=${encodeURIComponent("seerr:movie:603")}&n=request-tap-1`);
+  assert.equal(tapped.error, undefined, tapped.error);
+  const live = await until(async () => {
+    const r = await read(env, me, `mediahub://card/${found.card.id}`);
+    return r.card?.tracker ? r : undefined;
+  });
+  assert.equal(live.card.content, "✅ Requested! This card keeps you posted until it's ready.");
+});
+
+test("look-up cards: the downloads card stays live", async () => {
+  const env = await setup({ arrApps: true });
+  const me = web(env, "w1");
+  arr.state.queue.push({ id: 900, app: "radarr", movieId: 2, downloadId: "D1", title: "Alien.1979.1080p-X", size: 100, sizeleft: 75, status: "downloading", trackedDownloadState: "downloading", estimatedCompletionTime: new Date(Date.now() + 600_000).toISOString(), added: new Date().toISOString() });
+  const first = cardOf(await callTool(env, me, "downloads", {}));
+  assert.match(first.card.content, /1 download/);
+  assert.match(first.card.embeds[0].description, /▰▰▰▱▱▱▱▱▱▱ 25%|▰▰▱▱▱▱▱▱▱▱ 25%/);
+  assert.equal(first.poll, 5000);
+  // It moves on; the next read (a few seconds later) shows it.
+  arr.state.queue[0].sizeleft = 20;
+  env.store.sql.prepare("UPDATE web_cards SET data = json_set(data, '$.updatedAt', 0) WHERE id = ?").run(first.card.id);
+  const next = await read(env, me, `mediahub://card/${first.card.id}?v=${first.etag}`);
+  assert.match(next.card.embeds[0].description, /80%/);
+  // Finished: nothing downloading.
+  arr.state.queue = [];
+  env.store.sql.prepare("UPDATE web_cards SET data = json_set(data, '$.updatedAt', 0) WHERE id = ?").run(first.card.id);
+  env.ai.botTools.lookups.clear(); // the few seconds' shared answer has run out
+  const done = await read(env, me, `mediahub://card/${first.card.id}`);
+  assert.equal(done.card.embeds[0].description, "Nothing is downloading right now.");
 });

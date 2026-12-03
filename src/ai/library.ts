@@ -28,6 +28,8 @@ export interface LibItem {
   episodes?: number;
   /** Normalized titles (title, original title, sort title). */
   names: string[];
+  /** Plex's poster path (for PlexClient.poster). */
+  thumb?: string;
 }
 
 const NUMBER_WORDS: Record<string, string> = Object.fromEntries(
@@ -140,6 +142,7 @@ export function toItem(m: PlexMeta, kind: "movie" | "show", library: string): Li
     seasons: kind === "show" ? m.childCount : undefined,
     episodes: kind === "show" ? m.leafCount : undefined,
     names,
+    thumb: m.thumb,
   };
 }
 

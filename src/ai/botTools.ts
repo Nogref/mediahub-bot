@@ -25,7 +25,7 @@ import type { CommandSpec, Registry } from "../core/registry.js";
 import type { Store } from "../core/db.js";
 import type { AiHelper, Conversation } from "./helper.js";
 import { VirtualAutocomplete, VirtualCommand, VirtualComponent, describeShown, type Poster, type Shown, type VirtualDeps } from "./virtual.js";
-import { toolFailure, type ExtraTool } from "./arrTools.js";
+import { textOf, toolFailure, type ExtraTool, type ToolOutput } from "./arrTools.js";
 import type { WebLinks } from "./webLinks.js";
 import { hasControl, type StoredCard, type WebCards } from "./webCards.js";
 import { CARD_APP_MIME, CARD_CSP, CARD_URI, cardAppHtml } from "./cardApp.js";
@@ -113,6 +113,8 @@ export interface Caller {
   channelId?: string;
   /** Website chats: the Open WebUI account. */
   owuiId?: string;
+  /** Website: called from a chat (not Open WebUI's connection check or a card's own reads). */
+  inChat?: boolean;
 }
 
 const isWeb = (c: Caller) => c.where === "web";
@@ -134,6 +136,8 @@ export interface BotToolsDeps {
   cards?: WebCards;
   /** Someone is looking at a request's tracker card: check it soon. */
   refreshTracker?: (requestId: number) => void;
+  /** For naming website accounts in the log. */
+  owui?: { searchUsers(query: string): Promise<Array<{ id: string; name: string; email?: string }>> };
 }
 
 export class BotTools {
@@ -155,16 +159,22 @@ export class BotTools {
     return Boolean(member) && this.d.access.check({ member, memberPermissions: member!.permissions } as never, "admin") === null;
   }
 
-  private extras(admin: boolean, lookupsOnly = false): ToolDef[] {
+  private extras(admin: boolean, lookupsOnly = false, web = false): ToolDef[] {
     return (this.d.extra ?? [])
       .filter((t) => (admin || !t.adminOnly) && (!lookupsOnly || (!t.adminOnly && !t.action)))
-      .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+      .map((t) => ({
+        name: t.name,
+        description: t.description,
+        inputSchema: t.inputSchema,
+        // On the website, Open WebUI draws look-ups that have a card with the card app.
+        ...(web && t.card && this.d.cards ? { _meta: { ui: { resourceUri: CARD_URI } } } : {}),
+      }));
   }
 
   /** A website user, from Open WebUI's user ID (and the chat they're in). */
   webCaller(owuiUserId: string, chatId: string): Caller {
     const link = this.d.links?.get(owuiUserId);
-    return { id: `web:${chatId || owuiUserId}`, where: "web", ownerId: link?.discordId ?? "", ownerName: link?.owuiName ?? `website user ${owuiUserId.slice(0, 8)}`, owuiId: owuiUserId };
+    return { id: `web:${chatId || owuiUserId}`, where: "web", ownerId: link?.discordId ?? "", ownerName: link?.owuiName ?? `website user ${owuiUserId.slice(0, 8)}`, owuiId: owuiUserId, inChat: Boolean(chatId) };
   }
 
   async list(conv?: Caller): Promise<ToolDef[]> {
@@ -172,7 +182,10 @@ export class BotTools {
     if (conv?.where === "fix") return this.extras(true);
     const member = conv?.ownerId ? await this.member(conv.ownerId) : null;
     // A website account nobody linked (or whose member left the server): look-ups only.
-    if (conv && isWeb(conv) && !member) return this.extras(false, true);
+    if (conv && isWeb(conv) && !member) {
+      this.unlinkedHint(conv);
+      return this.extras(false, true, true);
+    }
     const registry = this.d.registry();
     if (!registry) return [];
     const web = Boolean(conv && isWeb(conv));
@@ -215,7 +228,7 @@ export class BotTools {
           required: ["command", "option", "text"],
         },
       },
-      ...this.extras(this.isAdmin(member)),
+      ...this.extras(this.isAdmin(member), false, web),
     );
     return tools;
   }
@@ -244,9 +257,18 @@ export class BotTools {
       const admin = conv.where === "fix" || this.isAdmin(member);
       if (extra.adminOnly && !admin) return fail(`${name} is for admins. title_status shows what members can do next.`);
       try {
-        const text = await extra.run(args, { admin, convId: conv.id, userId: conv.ownerId });
+        const cards = this.d.cards;
+        const out = await extra.run(args, { admin, convId: conv.id, userId: conv.ownerId, web: Boolean(web && extra.card && cards) });
         log.info(`ai: ${who} used ${name}${Object.keys(args).length ? ` ${JSON.stringify(args).slice(0, 160)}` : ""}`);
-        return { content: [{ type: "text", text }] };
+        const text = textOf(out);
+        if (!web || typeof out === "string" || !out.card || !cards) return { content: [{ type: "text", text }] };
+        // The person sees a card in the chat (the card app draws it from _meta).
+        const c = cards.create({ conv: conv.id, owner: conv.owuiId ?? "", discordId: conv.ownerId }, out.card as never);
+        if (out.live) cards.setLive(c.id, { tool: name, args, poll: out.live.poll });
+        return {
+          content: [{ type: "text", text: `${text}\n(They see this as a card in the chat, with posters and buttons, so answer in a sentence or two instead of listing it all again.)` }],
+          _meta: { [CARDS_META]: { cards: [cards.read(cards.get(c.id)!)] } },
+        };
       } catch (err) {
         return fail(toolFailure(err));
       }
@@ -382,6 +404,20 @@ export class BotTools {
     };
   }
 
+  /** Website accounts that aren't linked yet: say so in the log (once an hour each), with what to run. */
+  private readonly hinted = new Map<string, number>();
+  private unlinkedHint(conv: Caller) {
+    const id = conv.owuiId;
+    if (!id || !conv.inChat || Date.now() - (this.hinted.get(id) ?? 0) < 3_600_000) return;
+    this.hinted.set(id, Date.now());
+    void (async () => {
+      const users = await this.d.owui?.searchUsers("").catch(() => []);
+      const u = users?.find((x) => x.id === id);
+      const name = u ? `${u.name}${u.email && u.email !== u.name ? ` (${u.email})` : ""}` : id;
+      log.info(`ai: website account ${name} isn't linked to a Discord member, so it only gets look-ups (no requests or fixes). To link it: /admin web link account:${u?.email ?? u?.name ?? id} member:@them`);
+    })();
+  }
+
   forget(convId: string) {
     this.shown.delete(convId);
   }
@@ -450,6 +486,35 @@ export class BotTools {
 
   // ---- the card app's reads -----------------------------------------------------------
 
+  /** Live look-up cards: the same answer is shared for a few seconds (several cards, or several people). */
+  private readonly lookups = new Map<string, { at: number; out: Promise<string | ToolOutput> }>();
+
+  /** Runs a live card's look-up again and puts the new answer on the card. */
+  private async rerun(card: StoredCard, viewer: GuildMember | null): Promise<StoredCard> {
+    const cards = this.d.cards!;
+    const live = card.live!;
+    const tool = this.d.extra?.find((t) => t.name === live.tool);
+    if (!tool || Date.now() - card.updatedAt < Math.min(4000, live.poll)) return card;
+    const admin = this.isAdmin(viewer);
+    const key = `${live.tool}|${JSON.stringify(live.args)}|${admin}`;
+    let hit = this.lookups.get(key);
+    if (!hit || Date.now() - hit.at > 4000) {
+      hit = { at: Date.now(), out: tool.run(live.args, { admin, convId: card.conv, userId: viewer?.id ?? "", web: true }) };
+      this.lookups.set(key, hit);
+      for (const [k, v] of this.lookups) if (Date.now() - v.at > 60_000) this.lookups.delete(k);
+    }
+    try {
+      const out = await hit.out;
+      if (typeof out === "string" || !out.card) return card;
+      cards.edit(card.id, { content: out.card.content ?? "", embeds: out.card.embeds, components: out.card.components, ...(out.card.files ? { files: out.card.files } : {}) });
+      // A title that finished downloading stops being live.
+      cards.setLive(card.id, out.live ? { ...live, poll: out.live.poll } : undefined);
+      return cards.get(card.id) ?? card;
+    } catch {
+      return card; // the apps are down: keep what it showed
+    }
+  }
+
   /** Presses already handled (the card app sends each tap with a one-time nonce). */
   private readonly nonces = new Map<string, number>();
   private readonly pressing = new Set<string>();
@@ -480,7 +545,8 @@ export class BotTools {
 
     if (m[1] === "card") {
       if (card.requestId !== undefined) this.d.refreshTracker?.(card.requestId);
-      const read = cards.read(card);
+      const fresh = card.live ? await this.rerun(card, member) : card;
+      const read = cards.read(fresh);
       return answer(read.etag === q.get("v") ? { unchanged: true, etag: read.etag, poll: read.poll } : read);
     }
 

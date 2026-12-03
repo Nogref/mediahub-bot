@@ -37,7 +37,7 @@ import { requestLabel } from "../requests/render.js";
 import { OpenWebUIClient, type TurnResult } from "../services/openwebui.js";
 import { AiHelper, BOT_TOOLS_ID, type Conversation, type Outlet } from "../ai/helper.js";
 import { BotTools, botToolsKey } from "../ai/botTools.js";
-import { arrTools } from "../ai/arrTools.js";
+import { arrTools, textOf, toolFailure } from "../ai/arrTools.js";
 import { LibraryIndex } from "../ai/library.js";
 import { WebLinks } from "../ai/webLinks.js";
 import { WebCards } from "../ai/webCards.js";
@@ -170,6 +170,7 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
     const extra = arrTools({
       seerr: services.seerr,
       library,
+      plex: services.plex,
       radarr: adapters.radarr?.api,
       sonarr: adapters.sonarr?.api,
       store,
@@ -208,6 +209,7 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       links,
       cards,
       refreshTracker: (id) => ctx.hooks.refreshTracker?.(id),
+      owui,
     });
 
     async function whoIs(userId: string): Promise<{ member: GuildMember | null; asker: Asker }> {
@@ -481,6 +483,46 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       }
     }
 
+    // ---- buttons on the website's look-up cards ("aiw:…") ------------------------------
+
+    /** Tool messages are written for the model: the first sentence, without app names or tool calls. */
+    const forPeople = (text: string) =>
+      (text.split(/(?<=[.!?])\s/)[0] ?? text)
+        .replace(/\b(Radarr|Sonarr|Seerr)\b/g, "the server")
+        .replace(/:?\s*\b[a-z_]+ \{[^}]*\}.*$/, ".")
+        .replace(/\.\.$/, ".");
+
+    async function onCardButton(i: MessageComponentInteraction) {
+      const [, action, kind, a, b] = i.customId.split(":");
+      const tool = (name: string) => extra.find((t) => t.name === name);
+      const admin = memberIsAdmin(i.member as GuildMember | null, cfg);
+      const run = async (name: string, args: Record<string, unknown>) => tool(name)!.run(args, { admin, convId: `tap:${i.user.id}`, userId: i.user.id, web: true });
+      const note = (content: string) => i.reply({ content, allowedMentions: { parse: [] } });
+      try {
+        if (action === "status" || action === "find") {
+          const name = action === "status" ? "title_status" : "find_title";
+          const args = action === "status" ? { ref: `${kind}/${a}` } : { query: i.customId.split(":").slice(2).join(":") };
+          const out = await run(name, args);
+          if (typeof out === "string" || !out.card) return void (await note(forPeople(out as string)));
+          // A new card under the one they tapped; a title that's downloading stays live.
+          const shown = (await i.reply({ ...out.card, allowedMentions: { parse: [] } } as never)) as { id?: string } | undefined;
+          if (out.live && shown?.id) cards.setLive(shown.id, { tool: name, args, poll: out.live.poll });
+          return;
+        }
+        if (action === "search") {
+          await run("search_again", { ref: `${kind}/${a}`, ...(b !== undefined ? { season: Number(b) } : {}) });
+          return void (await note("🔎 Searching for a copy now. It takes a minute or two: tap **Details** again (or ask me) to see if one turned up."));
+        }
+        if (action === "retry") {
+          await run("retry_download", { ref: `${kind}/${a}`, queue_id: Number(b) });
+          return void (await note("🔁 Dropped that copy, blocked it, and started looking for another."));
+        }
+      } catch (err) {
+        return void (await note(`⚠️ ${forPeople(toolFailure(err))}`));
+      }
+      await note(textOf("That button doesn't do anything any more."));
+    }
+
     client.on(Events.MessageCreate, (m) => void onMessage(m).catch((err) => log.warn(`ai: message handling failed: ${(err as Error).message}`)));
 
     const mod: BotModule & { sweep: typeof sweep; helper: AiHelper; botTools: BotTools } = {
@@ -498,7 +540,7 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
           execute: onAsk,
         },
       ],
-      components: { ai: onButton },
+      components: { ai: onButton, aiw: onCardButton },
       // Website accounts only matter once the bot's tools are on the website.
       subcommands: ai.botToolsUrl ? webAccountCommands({ owui, links }) : undefined,
       start: () => {

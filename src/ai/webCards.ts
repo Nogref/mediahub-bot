@@ -33,6 +33,8 @@ export interface StoredCard {
   requestId?: number;
   /** The line above a tracker while it's running. */
   header?: string;
+  /** A look-up card that stays live: the tool is run again when the card is read. */
+  live?: { tool: string; args: Json; poll: number };
   deleted?: boolean;
   createdAt: number;
   updatedAt: number;
@@ -177,6 +179,14 @@ export class WebCards {
     this.save(c);
   }
 
+  /** Keeps a look-up card live (or stops it, with undefined). */
+  setLive(id: string, live: StoredCard["live"]) {
+    const c = this.get(id);
+    if (!c) return;
+    c.live = live;
+    this.save(c);
+  }
+
   private touch(id: string | undefined) {
     if (!id) return;
     this.d.store.sql.prepare("UPDATE web_cards SET updated_at = ? WHERE id = ?").run(Date.now(), id);
@@ -258,6 +268,8 @@ export class WebCards {
   private pollFor(c: StoredCard, v: CardView): number {
     if (v.tracker && !v.tracker.final) return POLL_BY_STATE[v.tracker.state] ?? 15_000;
     if (v.tracker?.final || c.deleted) return 0;
+    // Live look-ups (downloads): at their own pace, slower once the card is old.
+    if (c.live) return Date.now() - c.createdAt < 2 * 3_600_000 ? c.live.poll : Math.max(c.live.poll, 60_000);
     const idle = Date.now() - c.updatedAt;
     if (idle < 2 * 60_000) return 3_000;
     if (idle < 15 * 60_000) return 10_000;

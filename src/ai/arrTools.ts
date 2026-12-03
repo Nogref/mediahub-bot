@@ -13,8 +13,9 @@
 import type { Store, TrackedRequest } from "../core/db.js";
 import { ApiError } from "../core/http.js";
 import type { ArrApi } from "../redownload/arr.js";
-import { MediaStatus, type SeerrClient } from "../services/seerr.js";
+import { MediaStatus, posterUrl, type SeerrClient } from "../services/seerr.js";
 import { describeItem, type LibItem, type LibraryIndex } from "./library.js";
+import { downloadsCard, findCard, libraryCard, listCard, titleCard, CardColors, ts, type CardPayload, type DownloadRow, type FindRow, type LibRow, type TitleBits } from "./lookupCards.js";
 
 type Json = Record<string, any>;
 
@@ -24,6 +25,16 @@ export interface ToolCtx {
   /** For per-conversation memory (release lists, search cooldowns). */
   convId: string;
   userId: string;
+  /** On the Open WebUI website: also build a card for the chat. */
+  web?: boolean;
+}
+
+/** A tool's answer: text for the model, and on the website a card for the person. */
+export interface ToolOutput {
+  text: string;
+  card?: CardPayload;
+  /** Keep the card up to date (re-run the tool every `poll` ms while it's open). */
+  live?: { poll: number };
 }
 
 export interface ExtraTool {
@@ -31,10 +42,15 @@ export interface ExtraTool {
   adminOnly?: boolean;
   /** Changes something (searches, retries): not for website accounts nobody has linked. */
   action?: boolean;
+  /** Shows a card on the website. */
+  card?: boolean;
   description: string;
   inputSchema: Record<string, unknown>;
-  run(args: Record<string, unknown>, ctx: ToolCtx): Promise<string>;
+  run(args: Record<string, unknown>, ctx: ToolCtx): Promise<string | ToolOutput>;
 }
+
+/** The text of a tool's answer. */
+export const textOf = (o: string | ToolOutput) => (typeof o === "string" ? o : o.text);
 
 export interface ArrToolDeps {
   seerr?: SeerrClient;
@@ -43,6 +59,8 @@ export interface ArrToolDeps {
   store: Store;
   /** What's actually on Plex (the source of truth for "do we have it?"). */
   library?: LibraryIndex;
+  /** Plex posters and "watch on Plex" links for the website's cards. */
+  plex?: { poster(thumb: string, width?: number, height?: number): Promise<Buffer>; webUrl(ratingKey: string): Promise<string | undefined> };
   /** Display name for a Discord user ID. */
   name?: (discordId: string) => Promise<string>;
 }
@@ -189,6 +207,41 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
   const releases = new Map<string, Map<string, { app: "radarr" | "sonarr"; guid: string; indexerId: number; title: string }>>();
   let libraryCache: { at: number; series: Json[] } | undefined;
 
+  /** Plex posters as attachments for a card (best effort, a few at a time). */
+  async function plexPosters(items: LibItem[]): Promise<{ files: NonNullable<CardPayload["files"]>; poster: Map<LibItem, string> }> {
+    const files: NonNullable<CardPayload["files"]> = [];
+    const poster = new Map<LibItem, string>();
+    if (!d.plex) return { files, poster };
+    await Promise.all(
+      items.slice(0, 8).map(async (it, k) => {
+        if (!it.thumb) return;
+        const buf = await d.plex!.poster(it.thumb, 160, 240).catch(() => undefined);
+        if (!buf?.length) return;
+        const name = `poster${k}.jpg`;
+        files.push({ attachment: buf, name });
+        poster.set(it, `attachment://${name}`);
+      }),
+    );
+    return { files, poster };
+  }
+  const plexLink = (it: LibItem | null | undefined) => (it && d.plex ? d.plex.webUrl(it.ratingKey).catch(() => undefined) : Promise.resolve(undefined));
+  const RES_NAME: Record<string, string> = { "4k": "4K", "1080": "1080p", "720": "720p", "480": "480p", sd: "SD" };
+  /** "Movies · 4K · added 3 days ago" (for cards). */
+  const libLine = (it: LibItem) =>
+    [
+      it.library,
+      it.kind === "movie" && it.resolution ? (RES_NAME[it.resolution] ?? it.resolution) : "",
+      it.kind === "show" && it.seasons ? `${it.seasons} season${it.seasons === 1 ? "" : "s"}${it.episodes ? `, ${it.episodes} episodes` : ""}` : "",
+      it.addedAt ? `added ${ts(it.addedAt)}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const arrPoster = (x: Json | undefined) => {
+    const img = ((x?.images ?? []) as Json[]).find((i) => i.coverType === "poster");
+    const url = img?.remoteUrl ?? img?.url;
+    return typeof url === "string" && /^https:\/\//.test(url) ? url : undefined;
+  };
+
   const needSeerrOrArr = () => {
     if (!seerr && !radarr && !sonarr) throw new ToolError("No Seerr, Radarr or Sonarr is set up for the bot.");
   };
@@ -281,13 +334,52 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
     return out;
   }
 
-  async function movieStatus(t: Resolved, ctx: ToolCtx): Promise<string> {
+  /** The start of a title card: poster, link, and where it stands on Plex and in requests. */
+  async function cardBits(t: Resolved, have: boolean, reqs: string[], ctx: ToolCtx): Promise<TitleBits> {
+    const plexLines: string[] = [];
+    if (t.plex) plexLines.push(`✅ **On Plex** · ${libLine(t.plex)}`);
+    else if (t.plex === null) plexLines.push("❌ **Not on Plex**");
+    else plexLines.push(have ? "✅ **On Plex**" : "**Not on Plex yet**");
+    if (t.kind === "show" && t.plex) {
+      const seasons = (await library!.seasons(t.plex).catch(() => [])).filter((x) => x.season > 0);
+      if (seasons.length) plexLines.push(`-# On Plex: ${seasons.map((x) => `S${x.season} · ${x.episodes} ep${x.episodes === 1 ? "" : "s"}`).join(" · ")}`);
+    }
+    const requestLines = reqs.map((r) =>
+      r
+        .replace(/^• Seerr request #\d+ by ([^,]+), (.+?) · (.+)$/, "📨 Requested by $1 $2 · $3")
+        .replace(/^• The bot is keeping a live tracker for: (.+)$/, "📬 Live tracker for $1"),
+    );
+    return {
+      kind: t.kind,
+      tmdbId: t.tmdbId,
+      label: t.label,
+      poster: posterUrl(t.seerr?.posterPath) ?? arrPoster(t.movie ?? t.series),
+      url: seerr?.webUrl(t.kind === "movie" ? "movie" : "tv", t.tmdbId),
+      onPlex: have,
+      plexLines,
+      requestLines,
+      downloads: [],
+      diagnosis: [],
+      canRequest: Boolean(seerr) && !have && !reqs.length,
+      plexUrl: ctx.web ? await plexLink(t.plex) : undefined,
+    };
+  }
+  /** A diagnosis for people (the model's version names the apps). */
+  const plain = (diag: string[]) => diag.map((x) => x.replace(/\b(Radarr|Sonarr)\b/g, "the server").replace(/\(not monitored\)/g, "(it's switched off for this one)"));
+  const withCard = async (text: string, ctx: ToolCtx, bits: () => Promise<TitleBits>): Promise<string | ToolOutput> => {
+    if (!ctx.web) return text;
+    const b = await bits();
+    return { text, card: titleCard(b), ...(b.downloads.length ? { live: { poll: 8000 } } : {}) };
+  };
+
+  async function movieStatus(t: Resolved, ctx: ToolCtx): Promise<string | ToolOutput> {
     const lines: string[] = [`${t.label} · movie · ref ${t.ref}`];
     const diag: string[] = [];
     const next: string[] = [];
     const have = onPlex(t);
     lines.push(...(await plexLines(t)));
     const reqs = await requestLines(t);
+    const card = { downloads: [] as TitleBits["downloads"], search: false, footer: undefined as string | undefined };
     lines.push(reqs.length ? `Requests:\n${reqs.join("\n")}` : seerr ? "Requests: nobody has asked for it." : "Requests: unknown (Seerr isn't connected to the bot).");
     const m = t.movie;
     if (!radarr) lines.push("Radarr: not connected to the bot.");
@@ -307,6 +399,8 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
       } else lines.push("File: none yet.");
       const [queue, history] = await Promise.all([radarr.call<Json[]>(`/queue/details`, { query: { movieId: m.id } }), radarr.call<Json[]>(`/history/movie`, { query: { movieId: m.id } })]);
       lines.push(queue.length ? `Download queue:\n${queue.map((q) => queueLine(q, t.label)).join("\n")}` : "Download queue: nothing downloading.");
+      card.downloads = queue.map((q) => ({ what: t.label, progress: pct(Number(q.size ?? 0), Number(q.sizeleft ?? 0)), eta: q.estimatedCompletionTime ? ago(q.estimatedCompletionTime) : undefined, stuck: stuckReason(q), queueId: q.id }));
+      if (m.isAvailable === false && !m.hasFile) card.footer = m.digitalRelease ? `Comes out at home ${day(m.digitalRelease)}` : "Not out at home yet";
       const hist = historyLines(history, 6);
       lines.push(hist.length ? `History (newest first):\n${hist.join("\n")}` : "History: nothing yet (it has never grabbed a copy).");
 
@@ -331,21 +425,30 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
         const lastFail = history.filter((h) => h.eventType === "downloadFailed").sort((a, b) => Date.parse(b.date) - Date.parse(a.date))[0];
         diag.push(lastFail ? `The last copy failed (${ago(lastFail.date)}) and nothing new has been found since.` : "No copy has been found yet.");
         next.push(`search_again ${args({ ref: t.ref })}: look for a copy now.`);
+        card.search = true;
         if (ctx.admin) next.push(`list_releases ${args({ ref: t.ref })}: see every copy out there, and why each was skipped.`);
       }
     }
     if (!radarr && !have) diag.push("I can't see Radarr (it isn't connected to the bot).");
     if (!radarr && have) diag.push("It's on Plex.");
-    return finish(lines, diag, next);
+    return withCard(finish(lines, diag, next), ctx, async () => ({
+      ...(await cardBits(t, have, reqs, ctx)),
+      canRequest: Boolean(seerr) && !have && !reqs.length && !t.movie,
+      downloads: card.downloads,
+      diagnosis: plain(diag),
+      searchSeason: card.search ? "all" : undefined,
+      appLine: card.footer,
+    }));
   }
 
-  async function showStatus(t: Resolved, ctx: ToolCtx, season?: number): Promise<string> {
+  async function showStatus(t: Resolved, ctx: ToolCtx, season?: number): Promise<string | ToolOutput> {
     const lines: string[] = [`${t.label} · show · ref ${t.ref}`];
     const diag: string[] = [];
     const next: string[] = [];
     const have = onPlex(t);
     lines.push(...(await plexLines(t, season)));
     const reqs = await requestLines(t);
+    const card = { downloads: [] as TitleBits["downloads"], seasons: [] as string[], search: undefined as number | undefined, footer: undefined as string | undefined };
     lines.push(reqs.length ? `Requests:\n${reqs.join("\n")}` : seerr ? "Requests: nobody has asked for it." : "Requests: unknown (Seerr isn't connected to the bot).");
     const s = t.series;
     if (!sonarr) lines.push("Sonarr: not connected to the bot.");
@@ -382,6 +485,12 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
         const dl = missing.filter((e) => queuedIds.has(e.id)).length;
         const parts = [`${have}/${out.length} aired episodes downloaded`, dl ? `${dl} downloading` : "", upcoming.length ? `${upcoming.length} still to air${upcoming[0]?.airDateUtc ? ` (next ${ep(n, upcoming[0].episodeNumber)} ${ago(upcoming[0].airDateUtc)})` : ""}` : ""].filter(Boolean);
         seasonLines.push(`• Season ${n}: ${parts.join(", ")}${mon}`);
+        const next1 = upcoming[0]?.airDateUtc ? ` · next ${ts(Date.parse(upcoming[0].airDateUtc))}` : "";
+        card.seasons.push(
+          out.length === 0
+            ? `S${n} · starts ${upcoming[0]?.airDateUtc ? ts(Date.parse(upcoming[0].airDateUtc)) : "later"}`
+            : `S${n} · ${have}/${out.length}${have === out.length ? " ✅" : ""}${dl ? ` · ${dl} downloading` : ""}${missing.length - dl > 0 ? ` · ${missing.length - dl} missing` : ""}${next1}`,
+        );
         if (season === n && missing.length) seasonLines.push(`  Missing: ${missing.map((e) => `${ep(n, e.episodeNumber)}${queuedIds.has(e.id) ? " (downloading)" : ""}`).join(", ")}`);
       }
       lines.push(seasonLines.length ? `Seasons:\n${seasonLines.join("\n")}` : "Seasons: Sonarr has no episodes listed yet.");
@@ -392,6 +501,8 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
       // One line per download (a season pack shows up once per episode).
       const perDownload = [...new Map(queue.map((q) => [q.downloadId ?? q.id, q])).values()];
       lines.push(perDownload.length ? `Download queue:\n${perDownload.slice(0, 8).map((q) => queueLine(q, label(q))).join("\n")}` : "Download queue: nothing downloading.");
+      card.downloads = perDownload.map((q) => ({ what: label(q), progress: pct(Number(q.size ?? 0), Number(q.sizeleft ?? 0)), eta: q.estimatedCompletionTime ? ago(q.estimatedCompletionTime) : undefined, stuck: stuckReason(q), queueId: q.id }));
+      card.footer = s.status === "ended" ? "Ended" : s.status === "continuing" ? "Still airing" : undefined;
       const hist = historyLines(season ? history.filter((h) => byId.get(h.episodeId)?.seasonNumber === season) : history, 6, (h) => {
         const e = byId.get(h.episodeId);
         return e ? ep(e.seasonNumber, e.episodeNumber) : "";
@@ -415,6 +526,7 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
         diag.push(`Season ${n}: ${notQueued.length} aired episode${notQueued.length === 1 ? "" : "s"} missing and not downloading${unmonitored ? " (the season isn't monitored)" : ""}.`);
         if (unmonitored && ctx.admin) next.push(`set_monitored ${args({ ref: t.ref, season: n, monitored: true })}, then search_again ${args({ ref: t.ref, season: n })}.`);
         else if (!unmonitored) {
+          card.search ??= n;
           next.push(`search_again ${args({ ref: t.ref, season: n })}: look for the missing season ${n} episodes now.`);
           next.push(`Or missing ${args({ title: t.title, season: n })}: the bot's /missing, the same search plus a live tracker for them.`);
         }
@@ -428,7 +540,15 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
       if (season !== undefined && !numbers.includes(season)) diag.push(`Sonarr doesn't list a season ${season}.`);
     }
     if (!sonarr) diag.push(have ? "It's on Plex." : "I can't see Sonarr (it isn't connected to the bot).");
-    return finish(lines, diag, next);
+    return withCard(finish(lines, diag, next), ctx, async () => ({
+      ...(await cardBits(t, have, reqs, ctx)),
+      canRequest: Boolean(seerr) && !have && !reqs.length && !t.series,
+      downloads: card.downloads,
+      seasons: card.seasons,
+      diagnosis: plain(diag),
+      searchSeason: card.search,
+      appLine: card.footer,
+    }));
   }
 
   function finish(lines: string[], diag: string[], next: string[]): string {
@@ -459,10 +579,11 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
   const tools: ExtraTool[] = [
     {
       name: "find_title",
+      card: true,
       description:
         "Start here for any question about a movie or show, including \"do we have X?\". Finds titles by name and gives each a ref (e.g. movie/438631) and its status: ✅ on Plex (checked against Plex's own library), requested, or not requested. Then title_status with the ref for details.",
       inputSchema: { type: "object", properties: { query: { type: "string", description: "Title, optionally with the year." }, type: { type: "string", enum: ["movie", "show", "any"], description: "Narrow to movies or shows." } }, required: ["query"] },
-      async run(a) {
+      async run(a, ctx) {
         if (!library) needSeerrOrArr();
         const raw = String(a.query ?? "").trim();
         if (!raw) throw new ToolError("Give me a title to look for.");
@@ -470,23 +591,42 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
         const want = a.type === "movie" || a.type === "show" ? a.type : "any";
         const kindFilter = want === "any" ? undefined : want;
         const rows: string[] = [];
+        const cards: FindRow[] = [];
         const shown = new Set<LibItem>();
         // Plex first: what's actually in the library, matched forgivingly.
         const lib = library ? await library.search(query, kindFilter).catch(() => undefined) : undefined;
         const strong = (lib?.matches ?? []).filter((m) => m.score >= 0.75);
 
-        const status = async (kind: "movie" | "show", tmdbId: number, title: string, year: number | undefined, seerrStatus?: number): Promise<string> => {
+        const status = async (kind: "movie" | "show", tmdbId: number, title: string, year: number | undefined, seerrStatus?: number): Promise<{ text: string; row: Pick<FindRow, "status" | "plexLine" | "plexUrl"> }> => {
+          const fromSeerr = (): FindRow["status"] =>
+            seerrStatus === MediaStatus.AVAILABLE
+              ? "plex"
+              : seerrStatus === MediaStatus.PARTIALLY_AVAILABLE
+                ? "partial"
+                : seerrStatus === MediaStatus.PROCESSING
+                  ? "requested"
+                  : seerrStatus === MediaStatus.PENDING
+                    ? "pending"
+                    : seerrStatus === MediaStatus.DELETED
+                      ? "deleted"
+                      : seerrStatus === MediaStatus.BLOCKLISTED
+                        ? "blocked"
+                        : "none";
           if (library) {
             const item = await library.find(kind, { tmdbId }, title, year).catch(() => undefined);
             if (item) {
               shown.add(item);
-              return describeItem(item, (x) => ago(x)).replace(/^.*?✅ /, "✅ ");
+              return { text: describeItem(item, (x) => ago(x)).replace(/^.*?✅ /, "✅ "), row: { status: "plex", plexLine: libLine(item), plexUrl: ctx.web ? await plexLink(item) : undefined } };
             }
             const was = seerrStatus === MediaStatus.AVAILABLE || seerrStatus === MediaStatus.PARTIALLY_AVAILABLE ? " (Seerr thinks it's on Plex, but Plex's library doesn't have it)" : "";
             const req = seerrStatus && !was ? SEERR_STATUS[seerrStatus] : undefined;
-            return `not on Plex${was}${req && seerrStatus !== MediaStatus.DELETED ? `; ${req}` : seerrStatus === MediaStatus.DELETED ? "; it was deleted" : ""}`;
+            const st = fromSeerr();
+            return {
+              text: `not on Plex${was}${req && seerrStatus !== MediaStatus.DELETED ? `; ${req}` : seerrStatus === MediaStatus.DELETED ? "; it was deleted" : ""}`,
+              row: { status: st === "plex" || st === "partial" ? "none" : st },
+            };
           }
-          return seerrStatus ? (SEERR_STATUS[seerrStatus] ?? "not requested") : "not requested";
+          return { text: seerrStatus ? (SEERR_STATUS[seerrStatus] ?? "not requested") : "not requested", row: { status: fromSeerr() } };
         };
 
         if (seerr) {
@@ -494,23 +634,27 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
             const kind = r.mediaType === "movie" ? "movie" : "show";
             if (want !== "any" && want !== kind) continue;
             const y = (r.releaseDate ?? r.firstAirDate ?? "").slice(0, 4);
-            const st = await status(kind, r.id, r.title ?? r.name ?? "", y ? Number(y) : undefined, r.mediaInfo?.status);
-            rows.push(`${rows.length + 1}. ${r.title ?? r.name}${y ? ` (${y})` : ""} · ${kind} · ref ${kind}/${r.id} · ${st}`);
+            const title = r.title ?? r.name ?? "";
+            const st = await status(kind, r.id, title, y ? Number(y) : undefined, r.mediaInfo?.status);
+            rows.push(`${rows.length + 1}. ${title}${y ? ` (${y})` : ""} · ${kind} · ref ${kind}/${r.id} · ${st.text}`);
+            cards.push({ kind, tmdbId: r.id, title, year: y ? Number(y) : undefined, poster: posterUrl((r as Json).posterPath), url: seerr.webUrl(r.mediaType === "movie" ? "movie" : "tv", r.id), overview: (r as Json).overview, ...st.row });
             if (rows.length >= 6) break;
           }
         } else {
           if (radarr && want !== "show") {
             for (const m of (await radarr.call<Json[]>(`/movie/lookup`, { query: { term: query } })).slice(0, 4)) {
               if (!m.tmdbId) continue;
-              const st = library ? await status("movie", m.tmdbId, m.title, m.year) : m.id ? (m.hasFile ? "downloaded" : "in Radarr") : "not requested";
-              rows.push(`${rows.length + 1}. ${m.title} (${m.year}) · movie · ref movie/${m.tmdbId} · ${st}`);
+              const st = library ? await status("movie", m.tmdbId, m.title, m.year) : { text: m.id ? (m.hasFile ? "downloaded" : "in Radarr") : "not requested", row: { status: (m.id ? (m.hasFile ? "plex" : "requested") : "none") as FindRow["status"] } };
+              rows.push(`${rows.length + 1}. ${m.title} (${m.year}) · movie · ref movie/${m.tmdbId} · ${st.text}`);
+              cards.push({ kind: "movie", tmdbId: m.tmdbId, title: m.title, year: m.year, poster: arrPoster(m), overview: m.overview, ...st.row });
             }
           }
           if (sonarr && want !== "movie") {
             for (const x of (await sonarr.call<Json[]>(`/series/lookup`, { query: { term: query } })).slice(0, 4)) {
               if (!x.tmdbId) continue;
-              const st = library ? await status("show", x.tmdbId, x.title, x.year) : x.id ? "in Sonarr" : "not requested";
-              rows.push(`${rows.length + 1}. ${x.title} (${x.year}) · show · ref show/${x.tmdbId} · ${st}`);
+              const st = library ? await status("show", x.tmdbId, x.title, x.year) : { text: x.id ? "in Sonarr" : "not requested", row: { status: (x.id ? "requested" : "none") as FindRow["status"] } };
+              rows.push(`${rows.length + 1}. ${x.title} (${x.year}) · show · ref show/${x.tmdbId} · ${st.text}`);
+              cards.push({ kind: "show", tmdbId: x.tmdbId, title: x.title, year: x.year, poster: arrPoster(x), overview: x.overview, ...st.row });
             }
           }
         }
@@ -525,11 +669,19 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
         if (library) out.push(`(Plex statuses come from Plex's library itself: ${library.summary()}.)`);
         if (season !== undefined) out.push(`You asked about season ${season}: title_status ${args({ ref: "<ref>", season })} shows which of its episodes are on Plex.`);
         out.push(`Next: title_status ${args({ ref: "<ref>" })} for the full picture. To ask for something new: request_movie or request_series.`);
-        return out.join("\n");
+        const text = out.join("\n");
+        if (!ctx.web) return text;
+        const also: FindRow[] = await Promise.all(
+          extra
+            .filter((m) => m.item.tmdbId)
+            .map(async (m) => ({ kind: m.item.kind, tmdbId: m.item.tmdbId!, title: m.item.title, year: m.item.year, status: "plex" as const, plexLine: libLine(m.item), plexUrl: await plexLink(m.item) })),
+        );
+        return { text, card: findCard(query, cards, also, Boolean(seerr)) };
       },
     },
     {
       name: "library_search",
+      card: true,
       description:
         "Search what's on Plex right now, by title (forgiving: typos, missing \"The\", \"Part 2\" vs \"Part II\", with or without the year). Use it before ever saying we don't have something, and to browse the library. Returns each match with its ref, library, quality, seasons/episodes and when it was added.",
       inputSchema: {
@@ -537,7 +689,7 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
         properties: { query: { type: "string", description: "A title or part of one, optionally with the year." }, type: { type: "string", enum: ["movie", "show", "any"] } },
         required: ["query"],
       },
-      async run(a) {
+      async run(a, ctx) {
         if (!library) throw new ToolError("Plex isn't connected to the bot, so I can't search its library. Use find_title (Seerr's view) instead.");
         const raw = String(a.query ?? "").trim();
         if (!raw) throw new ToolError("Give me a title to look for.");
@@ -545,7 +697,8 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
         const kind = a.type === "movie" || a.type === "show" ? a.type : undefined;
         const { matches, checked } = await library.search(query, kind);
         if (!matches.length) {
-          return `Not on Plex: nothing matches "${query}" (checked ${checked} just now, plus Plex's own search).\nNext: find_title ${args({ query })} to see whether it's requested or can be requested.`;
+          const text = `Not on Plex: nothing matches "${query}" (checked ${checked} just now, plus Plex's own search).\nNext: find_title ${args({ query })} to see whether it's requested or can be requested.`;
+          return ctx.web ? { text, card: libraryCard("", [], `Checked ${checked}, plus Plex's own search.`, undefined, query) } : text;
         }
         const best = matches[0]!;
         const sure = best.score >= 0.9 ? "exact" : best.score >= 0.75 ? "close" : "loose";
@@ -559,26 +712,41 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
               ? `Closest: ${name}, not an exact title match. Make sure it's the one they mean (another year, sequel or version is a different title).`
               : `Best match: ${name} is on Plex.`;
         const extra = season !== undefined ? `\nFor season ${season}: title_status ${args({ ref: best.item.tmdbId ? `${best.item.kind}/${best.item.tmdbId}` : "<ref>", season })}.` : "";
-        return `${head}\n${lines.join("\n")}\n${tail} (Checked ${checked}.)${extra}`;
+        const text = `${head}\n${lines.join("\n")}\n${tail} (Checked ${checked}.)${extra}`;
+        if (!ctx.web) return text;
+        const shown = matches.slice(0, 6);
+        const { files, poster } = await plexPosters(shown.map((m) => m.item));
+        const cardRows: LibRow[] = await Promise.all(
+          shown.map(async (m) => ({ kind: m.item.kind, title: m.item.title, year: m.item.year, tmdbId: m.item.tmdbId, line: `✅ **On Plex** · ${libLine(m.item)}`, poster: poster.get(m.item), plexUrl: await plexLink(m.item), loose: m.score < 0.75 })),
+        );
+        const heading = sure === "loose" ? `📚 No exact match for **${query}** on Plex. Closest:` : `📚 On Plex, matching **${query}**`;
+        return { text, card: libraryCard(heading, cardRows, `Checked ${checked}.`, files, query) };
       },
     },
     {
       name: "recently_added",
+      card: true,
       description: "The newest movies and shows on Plex, newest first.",
       inputSchema: {
         type: "object",
         properties: { type: { type: "string", enum: ["movie", "show", "any"] }, limit: { type: "integer", minimum: 1, maximum: 30, description: "How many (default 15)." } },
       },
-      async run(a) {
+      async run(a, ctx) {
         if (!library) throw new ToolError("Plex isn't connected to the bot. recent_activity shows what Radarr/Sonarr imported instead.");
         const kind = a.type === "movie" || a.type === "show" ? a.type : undefined;
         const items = await library.recent(kind, Math.min(30, Math.max(1, Number(a.limit) || 15)));
         if (!items.length) return "Nothing on Plex yet.";
-        return `Newest on Plex:\n${items.map((i, k) => `${k + 1}. ${describeItem(i, (x) => ago(x))}`).join("\n")}\n(For new episodes of shows already on Plex: recent_activity.)`;
+        const text = `Newest on Plex:\n${items.map((i, k) => `${k + 1}. ${describeItem(i, (x) => ago(x))}`).join("\n")}\n(For new episodes of shows already on Plex: recent_activity.)`;
+        if (!ctx.web) return text;
+        const shown = items.slice(0, 8);
+        const { files, poster } = await plexPosters(shown);
+        const cardRows: LibRow[] = await Promise.all(shown.map(async (i) => ({ kind: i.kind, title: i.title, year: i.year, tmdbId: i.tmdbId, line: libLine(i), poster: poster.get(i), plexUrl: await plexLink(i) })));
+        return { text, card: libraryCard(`🆕 **Newest on Plex**${items.length > 8 ? ` (latest 8 of ${items.length})` : ""}`, cardRows, "", files) };
       },
     },
     {
       name: "title_status",
+      card: true,
       description:
         "Everything about one title, given its ref: on Plex or not, who requested it, Radarr/Sonarr state (monitored, release dates, files, per-season episode counts), the download queue (with queue_id and whether it's stuck), recent history, a plain-language diagnosis, and the exact next tool calls to make. Use it for 'why isn't it here yet?', and again after acting to check the result.",
       inputSchema: { type: "object", properties: { ref, season: { ...seasonProp, description: "Shows: focus on one season (lists its missing episodes)." } }, required: ["ref"] },
@@ -589,11 +757,25 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
     },
     {
       name: "downloads",
+      card: true,
       description: "What's in the download queue right now (movies and episodes): progress, time left, and which downloads are stuck, each with its ref and queue_id.",
       inputSchema: { type: "object", properties: {} },
-      async run() {
+      async run(_a, ctx) {
         if (!radarr && !sonarr) throw new ToolError("Neither Radarr nor Sonarr is connected to the bot.");
         const rows: string[] = [];
+        const cardRows: DownloadRow[] = [];
+        const row = (it: Json, kind: "movie" | "show", tmdbId: number | undefined, what: string, owner: Json | undefined) =>
+          cardRows.push({
+            kind,
+            tmdbId,
+            what,
+            progress: pct(Number(it.size ?? 0), Number(it.sizeleft ?? 0)),
+            eta: it.estimatedCompletionTime ? Date.parse(it.estimatedCompletionTime) : undefined,
+            state: it.trackedDownloadState ?? it.status,
+            stuck: stuckReason(it),
+            queueId: it.id,
+            poster: arrPoster(owner),
+          });
         let stuck = 0;
         if (radarr) {
           const q = await radarr.call<Json>(`/queue`, { query: { page: 1, pageSize: 30, includeMovie: true } });
@@ -601,6 +783,7 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
             const m = it.movie;
             if (stuckReason(it)) stuck++;
             rows.push(`${queueLine(it, m ? `${m.title} (${m.year})` : it.title)} · ref ${refOf("movie", m?.tmdbId) ?? "?"}`);
+            row(it, "movie", m?.tmdbId, m ? `${m.title} (${m.year})` : String(it.title ?? "?"), m);
           }
         }
         if (sonarr) {
@@ -614,19 +797,26 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
             const what = eps.length > 1 ? `${s?.title ?? "?"} S${String(eps[0].seasonNumber).padStart(2, "0")} (${eps.length} episodes)` : eps[0] ? `${s?.title ?? "?"} ${ep(eps[0].seasonNumber, eps[0].episodeNumber)}` : (s?.title ?? it.title);
             if (stuckReason(it)) stuck++;
             rows.push(`${queueLine(it, what)} · ref ${refOf("show", s?.tmdbId) ?? "?"}`);
+            row(it, "show", s?.tmdbId, what, s);
           }
         }
-        if (!rows.length) return "Nothing is downloading right now.";
-        return `${rows.length} download${rows.length === 1 ? "" : "s"}${stuck ? `, ${stuck} stuck` : ""}:\n${rows.slice(0, 20).join("\n")}${stuck ? `\nNext: title_status on a stuck one, or retry_download ${args({ ref: "<ref>", queue_id: 0 })}.` : ""}`;
+        const text = !rows.length
+          ? "Nothing is downloading right now."
+          : `${rows.length} download${rows.length === 1 ? "" : "s"}${stuck ? `, ${stuck} stuck` : ""}:\n${rows.slice(0, 20).join("\n")}${stuck ? `\nNext: title_status on a stuck one, or retry_download ${args({ ref: "<ref>", queue_id: 0 })}.` : ""}`;
+        if (!ctx.web) return text;
+        // Live while it's open: quick while something's moving, slower otherwise.
+        return { text, card: downloadsCard(cardRows), live: { poll: cardRows.some((r) => !r.stuck) ? 5000 : 30000 } };
       },
     },
     {
       name: "upcoming",
+      card: true,
       description: "What's coming out soon: episodes airing and movies being released (in cinemas, digital, disc) for titles on the server, with refs and whether they're downloaded.",
       inputSchema: { type: "object", properties: { days: { type: "integer", minimum: 1, maximum: 30, description: "How many days ahead (default 7)." } } },
-      async run(a) {
+      async run(a, ctx) {
         if (!radarr && !sonarr) throw new ToolError("Neither Radarr nor Sonarr is connected to the bot.");
         const days = Math.min(30, Math.max(1, Number(a.days ?? 7) || 7));
+        const cardRows: Array<{ at: number; line: string }> = [];
         const start = new Date();
         const end = new Date(Date.now() + days * 86_400_000);
         const q = { start: start.toISOString(), end: end.toISOString() };
@@ -635,27 +825,40 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
           for (const e of await sonarr.call<Json[]>(`/calendar`, { query: { ...q, includeSeries: true } })) {
             const at = Date.parse(e.airDateUtc);
             rows.push({ at, text: `${day(e.airDateUtc)} · ${e.series?.title ?? "?"} ${ep(e.seasonNumber, e.episodeNumber)}${e.title ? ` "${e.title}"` : ""} · ref ${refOf("show", e.series?.tmdbId) ?? "?"}${e.hasFile ? " · downloaded" : ""}` });
+            cardRows.push({ at, line: `📺 **${e.series?.title ?? "?"}** ${ep(e.seasonNumber, e.episodeNumber)}${e.title ? ` · ${e.title}` : ""} · ${ts(at, "t")}${e.hasFile ? " · ✅" : ""}` });
           }
         }
         if (radarr) {
           for (const m of await radarr.call<Json[]>(`/calendar`, { query: q })) {
             for (const [key, what] of [["inCinemas", "in cinemas"], ["digitalRelease", "digital release"], ["physicalRelease", "disc release"]] as const) {
               const at = m[key] ? Date.parse(m[key]) : NaN;
-              if (at >= start.getTime() && at <= end.getTime()) rows.push({ at, text: `${day(m[key])} · ${m.title} (${m.year}) ${what} · ref ${refOf("movie", m.tmdbId) ?? "?"}${m.hasFile ? " · downloaded" : ""}` });
+              if (at >= start.getTime() && at <= end.getTime()) {
+                rows.push({ at, text: `${day(m[key])} · ${m.title} (${m.year}) ${what} · ref ${refOf("movie", m.tmdbId) ?? "?"}${m.hasFile ? " · downloaded" : ""}` });
+                cardRows.push({ at, line: `🎬 **${m.title}** (${m.year}) · ${what}${m.hasFile ? " · ✅" : ""}` });
+              }
             }
           }
         }
-        if (!rows.length) return `Nothing on the calendar for the next ${days} days.`;
-        return `Coming up in the next ${days} days:\n${rows.sort((x, y) => x.at - y.at).slice(0, 30).map((r) => `• ${r.text}`).join("\n")}`;
+        const text = !rows.length ? `Nothing on the calendar for the next ${days} days.` : `Coming up in the next ${days} days:\n${rows.sort((x, y) => x.at - y.at).slice(0, 30).map((r) => `• ${r.text}`).join("\n")}`;
+        if (!ctx.web) return text;
+        const byDay = new Map<string, string[]>();
+        for (const r of cardRows.sort((x, y) => x.at - y.at).slice(0, 40)) {
+          const k = ts(r.at, "D");
+          byDay.set(k, [...(byDay.get(k) ?? []), r.line]);
+        }
+        return { text, card: listCard(`📅 Coming up · next ${days} days`, [...byDay].map(([heading, lines]) => ({ heading, lines })), `Nothing on the calendar for the next ${days} days.`) };
       },
     },
     {
       name: "recent_activity",
+      card: true,
       description: "What happened lately across Radarr and Sonarr: grabs, imports, failed downloads. Use problems_only to see just what went wrong.",
       inputSchema: { type: "object", properties: { hours: { type: "integer", minimum: 1, maximum: 168, description: "How far back (default 24)." }, problems_only: { type: "boolean", description: "Only failures and problems." } } },
-      async run(a) {
+      async run(a, ctx) {
         if (!radarr && !sonarr) throw new ToolError("Neither Radarr nor Sonarr is connected to the bot.");
         const hours = Math.min(168, Math.max(1, Number(a.hours ?? 24) || 24));
+        const icon: Record<string, string> = { grabbed: "⬇️", imported: "✅", "download failed": "❌", "import failed": "❌", "download ignored": "⏭️", "file deleted": "🗑️" };
+        const cardRows: Array<{ at: number; line: string }> = [];
         const since = Date.now() - hours * 3_600_000;
         const bad = new Set(["downloadFailed", "importFailed", "downloadImportFailed", "downloadIgnored"]);
         const keep = (h: Json) => Date.parse(h.date) >= since && (!a.problems_only || bad.has(h.eventType));
@@ -665,7 +868,10 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
           const h = await radarr.call<Json>(`/history`, { query: { ...page, includeMovie: true } });
           for (const x of ((h.records ?? []) as Json[]).filter(keep)) {
             const what = EVENT[x.eventType] ?? x.eventType;
-            if (what) rows.push({ at: Date.parse(x.date), text: `${ago(x.date)} · ${what} · ${x.movie ? `${x.movie.title} (${x.movie.year})` : "?"} · ref ${refOf("movie", x.movie?.tmdbId) ?? "?"}${x.data?.message ? ` · ${String(x.data.message).slice(0, 120)}` : ""}` });
+            if (what) {
+              rows.push({ at: Date.parse(x.date), text: `${ago(x.date)} · ${what} · ${x.movie ? `${x.movie.title} (${x.movie.year})` : "?"} · ref ${refOf("movie", x.movie?.tmdbId) ?? "?"}${x.data?.message ? ` · ${String(x.data.message).slice(0, 120)}` : ""}` });
+              cardRows.push({ at: Date.parse(x.date), line: `${icon[what] ?? "•"} **${x.movie ? `${x.movie.title} (${x.movie.year})` : "?"}** · ${what} · ${ts(Date.parse(x.date))}` });
+            }
           }
         }
         if (sonarr) {
@@ -678,10 +884,14 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
             seen.add(key);
             const e = x.episode;
             rows.push({ at: Date.parse(x.date), text: `${ago(x.date)} · ${what} · ${x.series?.title ?? "?"}${e ? ` ${ep(e.seasonNumber, e.episodeNumber)}` : ""} · ref ${refOf("show", x.series?.tmdbId) ?? "?"}${x.data?.message ? ` · ${String(x.data.message).slice(0, 120)}` : ""}` });
+            cardRows.push({ at: Date.parse(x.date), line: `${icon[what] ?? "•"} **${x.series?.title ?? "?"}**${e ? ` ${ep(e.seasonNumber, e.episodeNumber)}` : ""} · ${what} · ${ts(Date.parse(x.date))}` });
           }
         }
-        if (!rows.length) return `Nothing ${a.problems_only ? "went wrong" : "happened"} in the last ${hours} hours.`;
-        return `Last ${hours} hours${a.problems_only ? " (problems only)" : ""}:\n${rows.sort((x, y) => y.at - x.at).slice(0, 25).map((r) => `• ${r.text}`).join("\n")}`;
+        const none = `Nothing ${a.problems_only ? "went wrong" : "happened"} in the last ${hours} hours.`;
+        const text = !rows.length ? none : `Last ${hours} hours${a.problems_only ? " (problems only)" : ""}:\n${rows.sort((x, y) => y.at - x.at).slice(0, 25).map((r) => `• ${r.text}`).join("\n")}`;
+        if (!ctx.web) return text;
+        const lines = cardRows.sort((x, y) => y.at - x.at).slice(0, 25).map((r) => r.line);
+        return { text, card: listCard(`🕘 ${a.problems_only ? "Problems" : "Activity"} · last ${hours} hours`, [{ lines }], none, a.problems_only ? CardColors.bad : CardColors.none) };
       },
     },
     {
