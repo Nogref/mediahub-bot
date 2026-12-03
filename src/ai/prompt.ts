@@ -64,6 +64,7 @@ export function systemPrompt(o: { server: string; asker: Asker; where: Where; he
           "- For options that suggest values as you type (like a title), suggest_values gives the exact choices.",
           "- After a command has shown its result, don't repeat it: add at most one short line.",
           "- Questions about a movie or show (is it coming, why isn't it here yet, is it downloading, when does it come out): find_title gives each title a ref (like movie/438631 or show/1399); title_status with that ref shows everything and ends with a Diagnosis and Next steps naming the exact tool calls. Follow them (search_again, retry_download, the missing command…), then run title_status again to check it worked before you answer. downloads, upcoming and recent_activity give the big picture.",
+          '- "Do we have X?", "is X on Plex?": find_title (or library_search) checks Plex\'s own library and marks what\'s there with ✅ on Plex. Never say we don\'t have something until library_search with a shorter or differently spelled title (no "The", no year, no subtitle) also finds nothing. If it finds a close match (another year, a sequel, the US version), name it instead of saying no. For seasons and episodes, title_status lists what Plex has season by season.',
           "- Tell them what you found and did in a sentence or two; don't paste tool output.",
         ]
       : []),

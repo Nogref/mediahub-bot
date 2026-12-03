@@ -40,6 +40,7 @@ Two rules shape the design:
 | `/admin plex linked` · `/admin plex unlink user:@x` | 🔒 admin | Who's linked to which Plex account; unlink someone |
 | `/admin suggestions top` · `review on/off` | 🔒 admin | Most-liked open ideas; or have every suggestion wait for an admin before it's posted |
 | `/admin aurral link user:@x username:…` | 🔒 admin | Connect a member to an Aurral account they already have |
+| `/admin web link account:… [member:@x]` · `unlink` · `linked` | 🔒 admin | Link an Open WebUI website account to a Discord member, so the AI on the website works as them ([details](#on-the-open-webui-website-too)) |
 
 🎟️ = admins and the Inviter role. 🔒 = admins. Everything else is open to every member.
 
@@ -271,12 +272,14 @@ A conversation is forgotten after `AI_IDLE_MINUTES` (30) of quiet, and its threa
 
 **It works through the bot's own commands.** With `AI_BOT_TOOLS_URL` set, the model's tools include every command the member can use (`/request`, `/requests`, `/redownload`, `/missing`, `/report`, `/status`…). When it uses one, the member sees exactly what the command shows, in the same conversation: ask for a show and the `/request` results card appears, the AI presses the right result for them (or lets them pick), and the card turns into the live tracker. In a DM, that card is the tracker. Permissions and limits are the same as typing the command: members can't run admin commands through the AI, and it can only press buttons the member was shown. `/setup`, `/suggest` (a form) and `/ask` aren't offered.
 
-**Radarr and Sonarr, built in.** The same connection gives the model the bot's own tools for looking after downloads, so you don't need a separate arr MCP server. They're built for an agent to find its way:
+**Plex, Radarr and Sonarr, built in.** The same connection gives the model the bot's own tools for checking the library and looking after downloads, so you don't need separate arr or Plex MCP servers for this. They're built for an agent to find its way:
 
 | Tool | Who | What |
 |---|---|---|
-| `find_title` | everyone | Finds titles by name; each gets a **ref** like `movie/438631` or `show/1399` that every other tool takes |
-| `title_status` | everyone | Everything about one title: on Plex, who requested it, Radarr/Sonarr state (monitored, release dates, files, per-season counts), the download queue with stuck downloads flagged, recent history, a **diagnosis** in plain words, and **Next:** lines with the exact calls to make |
+| `find_title` | everyone | Finds titles by name; each gets a **ref** like `movie/438631` or `show/1399` that every other tool takes, and a status: **✅ on Plex** (checked against Plex's own library), requested, or not requested. Titles on Plex that the search didn't list are added too |
+| `library_search` | everyone | Searches what's on Plex right now, forgivingly (see below), with library, quality, seasons/episodes and when it was added |
+| `recently_added` | everyone | The newest movies and shows on Plex |
+| `title_status` | everyone | Everything about one title: on Plex (season by season for shows), who requested it, Radarr/Sonarr state (monitored, release dates, files, per-season counts), the download queue with stuck downloads flagged, recent history, a **diagnosis** in plain words, and **Next:** lines with the exact calls to make |
 | `downloads` · `upcoming` · `recent_activity` | everyone | The queue (progress, stuck ones), what's airing or coming out, and recent grabs/imports/failures |
 | `search_again` | everyone | Search now for a movie, a show's missing episodes, a season or one episode (members: once per title every 15 minutes) |
 | `retry_download` | everyone | For a stuck or failed download: remove it, block that release, search for another. Members can only retry downloads that are actually stuck |
@@ -284,6 +287,8 @@ A conversation is forgotten after `AI_IDLE_MINUTES` (30) of quiet, and its threa
 | `remove_download` · `set_monitored` | 🔒 admins | Remove a download (optionally block and search again); turn monitoring on or off for a movie, show or season |
 
 None of them can delete files. The automatic stall fixer uses them too, with the admin set, so it can pick a specific release when searching again isn't enough.
+
+**"Do we have it?" comes from Plex itself**, not from Seerr's status (which can lag or be wrong). With `PLEX_URL` set, the bot keeps an index of every movie and show library, with the TMDB/TVDB/IMDb IDs Plex stores (older Plex agents included), re-read in the background every 10 minutes. A title in two libraries (say Movies and 4K Movies) shows once with both. Title matching forgives what people type: accents, punctuation, a missing "The", `&`/and, "Part 2"/"Part Two"/"Part II", words run together ("spiderverse"), small typos, and a year or "season 2" in the question. Numbers have to agree, so "Toy Story 3" is never a match for "Toy Story 4". Before it ever answers "not on Plex", the bot re-reads the library if it's more than a minute old and asks Plex's own search too (which knows alternate titles). The model is told not to say "we don't have it" until a second, looser search also comes up empty, and to name a close match (another year, a sequel, the US version) rather than say no.
 
 **What it does.** Requests go through the bot (or Seerr), and the member gets the usual [DM tracker](#request-trackers-how-members-hear-about-their-requests). For "why isn't it here yet?", it looks in Seerr and then Radarr/Sonarr (queue, history, search) and fixes what it can. When a tracker is stuck for a day, the AI gets one go at fixing it before the admins hear about it (`AI_STALL_FIXES`). It doesn't use app names with members, and it knows the bot's commands so it can point to them. Admins get a version that can name the apps and do admin jobs.
 
@@ -312,10 +317,21 @@ None of them can delete files. The automatic stall fixer uses them too, with the
    | `AI_BOT_TOOLS_URL` | Where Open WebUI reaches the bot, e.g. `http://mediahub-bot:8787`: turns on the bot's own commands as tools (step 5) |
    | `AI_BOT_TOOLS_KEY` | Optional key for those calls (one is made up if empty) |
 
-5. **The bot's own commands (recommended):** set `AI_BOT_TOOLS_URL` to the address Open WebUI reaches the bot at, e.g. `http://mediahub-bot:8787` (the `WEBHOOK_PORT`; both containers on the same Docker network). On startup the bot adds itself in Open WebUI as **mediahub-bot** (Admin Settings → Integrations), with a key and an `X-Chat-Id: {{CHAT_ID}}` header so it knows which conversation each call is for, and checks Open WebUI can reach it: the log says `ai: the bot's commands are added in Open WebUI…`. That needs the API key to be an admin's; otherwise the log says how to add it by hand. With this on, the bot's own Radarr/Sonarr tools (above) replace a separate arr MCP server: you can remove it from the model, and from `AI_MEMBER_TOOL_IDS`/`AI_ADMIN_TOOL_IDS`.
+5. **The bot's own commands (recommended):** set `AI_BOT_TOOLS_URL` to the address Open WebUI reaches the bot at, e.g. `http://mediahub-bot:8787` (the `WEBHOOK_PORT`; both containers on the same Docker network). On startup the bot adds itself in Open WebUI as **mediahub-bot** (Admin Settings → Integrations), with a key and `X-Chat-Id: {{CHAT_ID}}` and `X-OpenWebUI-User-Id: {{USER_ID}}` headers so it knows which conversation (or which website user) each call is for, open to every account (the bot decides what each person may do; access you set by hand there is kept), and checks Open WebUI can reach it: the log says `ai: the bot's commands are added in Open WebUI…`. That needs the API key to be an admin's; otherwise the log says how to add it by hand. With this on, the bot's own Plex/Radarr/Sonarr tools (above) replace separate arr and Plex MCP servers: you can remove them from the model, and from `AI_MEMBER_TOOL_IDS`/`AI_ADMIN_TOOL_IDS`.
 6. **Discord:** re-open the invite link from [section 1](#1-discord-developer-portal-setup) so the bot gets *Create Private Threads* and *Send Messages in Threads*. Optionally turn on **Message Content Intent** (Developer Portal → Bot) so members don't have to @mention the bot in its threads. Admins see private threads if their role has Administrator or *Manage Threads*.
 
-On startup the log says `ai: connected to Open WebUI 0.13.x, model …` and lists the tool IDs, or explains what's wrong (wrong model ID, unreachable, no member tools).
+On startup the log says `ai: connected to Open WebUI 0.13.x, model …` and lists the tool IDs, or explains what's wrong (wrong model ID, unreachable, no member tools). With Plex set up it also says `ai: indexed Plex for the helper: 1204 movies and 312 shows in …`.
+
+### On the Open WebUI website too
+
+The same tools work when you and your friends chat with the model on the Open WebUI site itself, not just in Discord:
+
+1. Turn on the bot's own commands (step 5 above).
+2. In **Workspace → Models**, edit your model (e.g. `plex-assistant`): tick **mediahub-bot** under Tools, and untick the old arr and Plex MCP servers.
+3. **Share the model with your friends** (its visibility in Workspace → Models). Open WebUI 0.13 also checks the **base model** it's built on: in Admin Settings → Models, open that base model and share it too, or friends get "Model not found".
+4. Make their Open WebUI accounts, then link each one to their Discord account in Discord: `/admin web link account:<their name or email> member:@them` (the account box suggests the website's accounts as you type). Leave out `member` to link your own. `/admin web linked` lists links; `/admin web unlink` removes one.
+
+A **linked** account gets exactly what that member has in Discord: the same commands (`request_movie`, `missing`, `redownload_start`…), admin tools only for admins, and the same limits. Commands run as them: a request on the website is their request, and its live tracker comes to their Discord DMs. On the website, what a command shows comes back to the model as text, with its buttons, so the model can press the right one (e.g. the search result to request). An account that **isn't linked** can only look things up (`find_title`, `library_search`, `recently_added`, `title_status`, `downloads`, `upcoming`, `recent_activity`), and the model is told to say an admin needs to link it.
 
 ## Status board
 

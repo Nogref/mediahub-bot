@@ -21,6 +21,27 @@ export interface PlexItem {
   Genre?: Array<{ tag: string }>;
 }
 
+/** A library item as /library/sections/…/all and /hubs/search return it (the fields the bot uses). */
+export interface PlexMeta {
+  ratingKey: string;
+  type?: string;
+  title: string;
+  originalTitle?: string;
+  titleSort?: string;
+  year?: number;
+  guid?: string;
+  Guid?: Array<{ id: string }>;
+  addedAt?: number;
+  librarySectionTitle?: string;
+  librarySectionID?: number | string;
+  leafCount?: number;
+  viewedLeafCount?: number;
+  childCount?: number;
+  index?: number;
+  thumb?: string;
+  Media?: Array<{ videoResolution?: string }>;
+}
+
 interface Container<T> {
   MediaContainer: T & { size?: number; totalSize?: number };
 }
@@ -71,6 +92,33 @@ export class PlexClient {
       query: { type, "X-Plex-Container-Start": offset, "X-Plex-Container-Size": 1 },
     });
     return res.MediaContainer.Metadata?.[0];
+  }
+
+  /** Every item of one type in a section, with external IDs (tmdb://, tvdb://, imdb://). */
+  async libraryAll(sectionKey: string, type: number, pageSize = 1000): Promise<PlexMeta[]> {
+    const out: PlexMeta[] = [];
+    for (let start = 0; ; start += pageSize) {
+      const res = await this.call<Container<{ Metadata?: PlexMeta[] }>>(`/library/sections/${sectionKey}/all`, {
+        query: { type, includeGuids: 1, "X-Plex-Container-Start": start, "X-Plex-Container-Size": pageSize },
+        timeoutMs: 60_000,
+      });
+      const page = res.MediaContainer.Metadata ?? [];
+      out.push(...page);
+      const total = res.MediaContainer.totalSize;
+      if (page.length < pageSize || (total !== undefined && out.length >= total)) return out;
+    }
+  }
+
+  /** Plex's own search across the server (its fuzzy matching and alternate titles). */
+  async search(query: string, limit = 10): Promise<PlexMeta[]> {
+    const res = await this.call<Container<{ Hub?: Array<{ type?: string; Metadata?: PlexMeta[] }> }>>(`/hubs/search`, { query: { query, limit, includeGuids: 1 } });
+    return (res.MediaContainer.Hub ?? []).flatMap((h) => h.Metadata ?? []);
+  }
+
+  /** Seasons of a show (or episodes of a season). */
+  async children(ratingKey: string): Promise<PlexMeta[]> {
+    const res = await this.call<Container<{ Metadata?: PlexMeta[] }>>(`/library/metadata/${ratingKey}/children`);
+    return res.MediaContainer.Metadata ?? [];
   }
 
   /** Downloads a resized poster so it can be attached to a message (Plex itself stays private). */

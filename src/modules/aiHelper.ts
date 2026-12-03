@@ -38,6 +38,9 @@ import { OpenWebUIClient, type TurnResult } from "../services/openwebui.js";
 import { AiHelper, BOT_TOOLS_ID, type Conversation, type Outlet } from "../ai/helper.js";
 import { BotTools, botToolsKey } from "../ai/botTools.js";
 import { arrTools } from "../ai/arrTools.js";
+import { LibraryIndex } from "../ai/library.js";
+import { WebLinks } from "../ai/webLinks.js";
+import { webAccountCommands } from "./webAccounts.js";
 import { buildAdapters } from "../redownload/arr.js";
 import type { Registry } from "../core/registry.js";
 import type { Payload, PostHandle } from "../ai/virtual.js";
@@ -160,14 +163,17 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
     });
     const toolsKey = botToolsKey(store, ai.botToolsKey);
     const adapters = buildAdapters(cfg);
+    const library = services.plex ? new LibraryIndex(services.plex) : undefined;
     const extra = arrTools({
       seerr: services.seerr,
+      library,
       radarr: adapters.radarr?.api,
       sonarr: adapters.sonarr?.api,
       store,
       name: async (id) => (await guild()?.members.fetch(id).catch(() => null))?.displayName ?? "a member",
     });
-    const botTools = new BotTools({ client, guild, registry: getRegistry, helper, access: ctx.access, key: toolsKey, extra });
+    const links = new WebLinks(store);
+    const botTools = new BotTools({ client, guild, registry: getRegistry, helper, access: ctx.access, key: toolsKey, extra, links });
 
     async function whoIs(userId: string): Promise<{ member: GuildMember | null; asker: Asker }> {
       const g = guild() ?? (await client.guilds.fetch(cfg.guildId).catch(() => undefined));
@@ -458,11 +464,21 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
         },
       ],
       components: { ai: onButton },
+      // Website accounts only matter once the bot's tools are on the website.
+      subcommands: ai.botToolsUrl ? webAccountCommands({ owui, links }) : undefined,
       start: () => {
         canReadThreads = ctx.client.options.intents.has("MessageContent");
         if (!canReadThreads) log.warn("ai: the Message Content intent is off, so in private threads members need to @mention the bot on each message. Turn it on in the Discord Developer Portal → Bot → Privileged Gateway Intents.");
         void checkConnection();
         sweeper = setInterval(() => void sweep().catch(() => undefined), SWEEP_MS);
+        // Read the Plex library once up front, so the first "do we have…?" is quick.
+        if (library) {
+          const t0 = Date.now();
+          void library
+            .refresh(true)
+            .then(() => log.info(`ai: indexed Plex for the helper: ${library.summary()} (${Math.round((Date.now() - t0) / 100) / 10}s)`))
+            .catch((err) => log.warn(`ai: couldn't read the Plex library yet: ${(err as Error).message}. The helper will try again when asked.`));
+        }
       },
       stop: () => {
         if (sweeper) clearInterval(sweeper);

@@ -4,6 +4,12 @@
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 
+const USERS = () => [
+  { id: "owui-admin", name: "Owner", email: "owner@example.com", role: "admin" },
+  { id: "w1", name: "Wendy", email: "wendy@example.com", role: "user" },
+  { id: "w2", name: "Walt", email: "walt@example.com", role: "user" },
+];
+
 export async function startOpenWebUI() {
   const state = {
     chats: new Map(),
@@ -17,12 +23,14 @@ export async function startOpenWebUI() {
     modelTools: {}, // model id → tools attached in Workspace → Models
     toolServers: [], // Admin Settings → Integrations
     mcpCalls: [],
+    users: USERS(), // website accounts
   };
 
   /** Calls a registered MCP server the way Open WebUI does: bearer key + templated headers. */
   async function mcp(conn, chatId, method, params) {
     const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${conn.key}` };
-    for (const [k, v] of Object.entries(conn.headers ?? {})) headers[k] = String(v).replaceAll("{{CHAT_ID}}", chatId);
+    // The API key belongs to the admin account, as with the bot's real key.
+    for (const [k, v] of Object.entries(conn.headers ?? {})) headers[k] = String(v).replaceAll("{{CHAT_ID}}", chatId).replaceAll("{{USER_ID}}", "owui-admin");
     const r = await fetch(conn.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
     if (r.status !== 200) throw new Error(`MCP server answered HTTP ${r.status}`);
     const j = await r.json();
@@ -184,6 +192,11 @@ export async function startOpenWebUI() {
         return send(400, { detail: `Failed to connect: ${err.message}` });
       }
     }
+    if (p === "/api/v1/users/search") {
+      const q = (url.searchParams.get("query") ?? "").toLowerCase();
+      const users = state.users.filter((u) => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
+      return send(200, { users, total: users.length });
+    }
     if ((m = p.match(/^\/api\/tasks\/chat\/([^/]+)\/stop$/))) {
       state.stops.push(m[1]);
       return send(200, { status: true });
@@ -195,7 +208,7 @@ export async function startOpenWebUI() {
     state,
     url: `http://127.0.0.1:${server.address().port}`,
     reset() {
-      Object.assign(state, { chats: new Map(), calls: [], completions: [], approvals: false, down: false, delayMs: 0, stops: [], modelTools: {}, toolServers: [], mcpCalls: [] });
+      Object.assign(state, { chats: new Map(), calls: [], completions: [], approvals: false, down: false, delayMs: 0, stops: [], modelTools: {}, toolServers: [], mcpCalls: [], users: USERS() });
     },
     close: () => new Promise((r) => server.close(r)),
   };

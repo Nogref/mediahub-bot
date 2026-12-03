@@ -55,6 +55,7 @@ const until = async (fn, ms = 4000) => {
 async function setup({ arrApps = false } = {}) {
   const cfg = fakeConfig({
     seerr: { url: `${up.base}/seerr`, apiKey: "k", attributeUsers: false },
+    plex: { url: `${up.base}/plex`, token: "pt", movieLibraries: [] },
     ...(arrApps ? { radarr: { url: `${arr.base}/radarr`, apiKey: "rk" }, sonarr: { url: `${arr.base}/sonarr`, apiKey: "rk" } } : {}),
     ai: { url: owui.url, apiKey: "sk-test", model: "gpt-oss:120b", memberTools: [], adminTools: [], fixTools: [], timeoutSeconds: 5, maxParallel: 2, idleMinutes: 30, hourlyLimit: 0, stallFixes: true, botToolsUrl: "http://placeholder" },
   });
@@ -93,9 +94,11 @@ test("the bot adds its commands to Open WebUI (with the chat ID header) and Open
   assert.equal(conn.auth_type, "bearer");
   assert.equal(conn.key, env.store.kvGet("ai.botToolsKey"));
   assert.match(conn.key, /^mh_/);
-  assert.deepEqual(conn.headers, { "X-Chat-Id": "{{CHAT_ID}}" });
+  assert.deepEqual(conn.headers, { "X-Chat-Id": "{{CHAT_ID}}", "X-OpenWebUI-User-Id": "{{USER_ID}}" });
   assert.equal(conn.info.id, "mediahub-bot");
   assert.equal(conn.config.enable, true);
+  // Everyone on the website may connect; the bot decides what each person can do.
+  assert.deepEqual(conn.config.access_grants, [{ principal_type: "user", principal_id: "*", permission: "read" }]);
   // Every conversation gets the bot's tools.
   await env.ai.commands[0].execute(fakeInteraction({ options: { question: "hi" }, userId: "u1" }));
   assert.ok(owui.state.completions[0].tool_ids.includes("server:mcp:mediahub-bot"));
@@ -114,10 +117,10 @@ test("/mcp needs the key, answers JSON-RPC, and turns down the newer protocol's 
   assert.equal((await fetch(`${env.cfg.ai.botToolsUrl}/mcp`)).status, 405);
   const list = await (await rpc(env, [{ jsonrpc: "2.0", id: 3, method: "tools/list" }])).json();
   const names = list[0].result.tools.map((t) => t.name);
-  assert.deepEqual(names, ["request_movie", "request_series", "press_button", "suggest_values", "find_title", "title_status"]);
+  assert.deepEqual(names, ["request_movie", "request_series", "press_button", "suggest_values", "find_title", "library_search", "recently_added", "title_status"]);
   const call = await (await rpc(env, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "requests", arguments: {} } }, { "x-chat-id": "not-ours" })).json();
   assert.equal(call.result.isError, true);
-  assert.match(call.result.content[0].text, /only work while chatting with someone in Discord/);
+  assert.match(call.result.content[0].text, /only work in a chat it knows/);
 });
 
 test("DM: asking to request a show runs the real /request and turns its card into the live tracker", async () => {
@@ -183,7 +186,7 @@ test("members can't run admin commands through the AI, and can only press button
 test("Radarr/Sonarr tools: members get the safe ones, admins all, the stall fixer just these", async () => {
   const env = await setup({ arrApps: true });
   const names = async (conv) => (await env.ai.botTools.list(conv)).map((t) => t.name);
-  const safe = ["find_title", "title_status", "downloads", "upcoming", "recent_activity", "search_again", "retry_download"];
+  const safe = ["find_title", "library_search", "recently_added", "title_status", "downloads", "upcoming", "recent_activity", "search_again", "retry_download"];
   const adminOnly = ["list_releases", "grab_release", "remove_download", "set_monitored"];
   const member = await names({ ownerId: "u1", where: "dm" });
   for (const n of safe) assert.ok(member.includes(n), n);
@@ -211,3 +214,76 @@ test("an agent can find its way: title_status → follow its Next step → check
   assert.ok(arr.calls.some((c) => c.method === "DELETE" && c.path.endsWith("/queue/900") && c.query.blocklist === "true"));
 });
 
+
+// ---- the Open WebUI website itself ---------------------------------------------------
+
+const web = (env, user, chat = "site-chat-1") => ({ "x-chat-id": chat, "x-openwebui-user-id": user });
+const toolNames = async (env, headers) => (await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "tools/list" }, headers)).json()).result.tools.map((t) => t.name);
+const callTool = async (env, headers, name, args = {}) => (await (await rpc(env, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, headers)).json()).result;
+
+test("website: an account nobody linked can look things up, nothing more", async () => {
+  const env = await setup({ arrApps: true });
+  const names = await toolNames(env, web(env, "w1"));
+  assert.deepEqual(names, ["find_title", "library_search", "recently_added", "title_status", "downloads", "upcoming", "recent_activity"]);
+  for (const [name, args] of [["request_movie", { query: "heat" }], ["search_again", { ref: "movie/949" }], ["list_releases", { ref: "movie/949" }]]) {
+    const r = await callTool(env, web(env, "w1"), name, args);
+    assert.equal(r.isError, true, name);
+    assert.match(r.content[0].text, /isn't linked to a Discord member yet[\s\S]*\/admin web link/, name);
+  }
+  // Look-ups work.
+  const found = await callTool(env, web(env, "w1"), "library_search", { query: "heat" });
+  assert.equal(found.isError, undefined);
+  assert.match(found.content[0].text, /Heat \(1995\) · movie · ref movie\/949 · ✅ on Plex \(Movies, 1080p/);
+  // And the instructions Open WebUI adds to the prompt say so.
+  const init = await (await rpc(env, { jsonrpc: "2.0", id: 3, method: "initialize", params: {} }, web(env, "w1"))).json();
+  assert.match(init.result.instructions, /Never say something isn't on Plex until library_search/);
+  assert.match(init.result.instructions, /isn't linked to a Discord member, so only look-ups work/);
+});
+
+test("website: /admin web link gives an account its member's tools; commands run as them", async () => {
+  const env = await setup();
+  const sub = (name) => env.ai.subcommands.find((s) => s.name === name);
+  assert.equal(sub("link").group.name, "web");
+  assert.equal(sub("link").gate, "admin");
+  // Suggestions come from the website's accounts.
+  const ac = fakeInteraction({ options: { __focused: "wen" }, userId: "admin1" });
+  await sub("link").autocomplete(ac);
+  assert.deepEqual(ac.log[0].c, [{ name: "Wendy (wendy@example.com)", value: "w1" }]);
+  const i = fakeInteraction({ options: { account: "w1" }, userId: "admin1" });
+  i.options.getUser = (n) => (n === "member" ? { id: "u1", bot: false } : null);
+  await sub("link").execute(i);
+  assert.match(i.last().content, /Linked the website account \*\*Wendy \(wendy@example.com\)\*\* to <@u1>/);
+
+  const names = await toolNames(env, web(env, "w1"));
+  for (const n of ["request_movie", "request_series", "press_button", "find_title", "library_search"]) assert.ok(names.includes(n), n);
+  const init = await (await rpc(env, { jsonrpc: "2.0", id: 3, method: "initialize", params: {} }, web(env, "w1"))).json();
+  assert.match(init.result.instructions, /linked to their Discord account, so commands run as them/);
+
+  // /request movie on the website: the results card comes back as text with its buttons.
+  const shown = await callTool(env, web(env, "w1"), "request_movie", { query: "heat" });
+  assert.equal(shown.isError, undefined);
+  assert.match(shown.content[0].text, /^The bot's reply \(summarize it for them; you can press its buttons with press_button\):/);
+  const button = /\(button id: ([^)]+)\)/.exec(shown.content[0].text)?.[1];
+  assert.ok(button, shown.content[0].text);
+  // Nothing was posted in Discord channels for this (the website chat has no channel).
+  assert.equal(env.posts.filter((p) => p.channelId && !p.channelId.startsWith("dm")).length, 0);
+  // press_button works on the website too, but only in the chat that showed it.
+  const elsewhere = await callTool(env, web(env, "w1", "another-chat"), "press_button", { button });
+  assert.equal(elsewhere.isError, true);
+
+  const listed = fakeInteraction({ userId: "admin1" });
+  await sub("linked").execute(listed);
+  assert.match(json(listed.last().embeds[0]).description, /\*\*Wendy\*\* → <@u1>/);
+  const un = fakeInteraction({ options: { account: "w1" }, userId: "admin1" });
+  await sub("unlink").execute(un);
+  assert.match(un.last().content, /Unlinked \*\*Wendy\*\* from <@u1>/);
+  assert.ok(!(await toolNames(env, web(env, "w1"))).includes("request_movie"));
+});
+
+test("Discord conversations keep working with the website user header present (it's the API key's owner)", async () => {
+  const env = await setup();
+  const dm = env.dmFor("u1");
+  env.client.emit("messageCreate", env.message("u1", "bot request game of thrones", { channel: dm, guild: false }));
+  await until(() => live(env, dm.id).some((p) => p.content === "Done, it's on its way."));
+  assert.ok(owui.state.mcpCalls.some((c) => c.method === "tools/call" && c.params.name === "request_series" && !c.result?.isError));
+});

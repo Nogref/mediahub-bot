@@ -151,9 +151,14 @@ export async function startMock() {
     if (p === "/plex/library/sections") return send(200, { MediaContainer: { Directory: [{ key: "1", title: "Movies", type: "movie" }, { key: "2", title: "TV", type: "show" }] } });
     if (p === "/plex/library/sections/1/all") {
       if (url.searchParams.get("X-Plex-Container-Size") === "0") return send(200, { MediaContainer: { size: 0, totalSize: 3 } });
-      return send(200, { MediaContainer: { Metadata: [{ ratingKey: "42", title: "Heat", year: 1995, summary: "Cops and robbers.", thumb: "/library/metadata/42/thumb/1", duration: 10200000, Genre: [{ tag: "Crime" }] }] } });
+      return send(200, { MediaContainer: { Metadata: [{ ratingKey: "42", type: "movie", title: "Heat", year: 1995, summary: "Cops and robbers.", thumb: "/library/metadata/42/thumb/1", duration: 10200000, Genre: [{ tag: "Crime" }], Guid: [{ id: "imdb://tt0113277" }, { id: "tmdb://949" }], addedAt: 1764000000, Media: [{ videoResolution: "1080" }] }] } });
     }
-    if (p === "/plex/library/sections/2/all") return send(200, { MediaContainer: { size: 0, totalSize: url.searchParams.get("type") === "4" ? 120 : 7 } });
+    if (p === "/plex/library/sections/2/all") {
+      if (url.searchParams.get("X-Plex-Container-Size") === "0") return send(200, { MediaContainer: { size: 0, totalSize: url.searchParams.get("type") === "4" ? 120 : 7 } });
+      return send(200, { MediaContainer: { Metadata: [{ ratingKey: "77", type: "show", title: "Game of Thrones", year: 2011, Guid: [{ id: "tvdb://121361" }, { id: "tmdb://1399" }], childCount: 2, leafCount: 20, addedAt: 1760000000 }] } });
+    }
+    if (p === "/plex/library/metadata/77/children") return send(200, { MediaContainer: { Metadata: [{ ratingKey: "78", type: "season", index: 1, leafCount: 10 }, { ratingKey: "79", type: "season", index: 2, leafCount: 10 }] } });
+    if (p === "/plex/hubs/search") return send(200, { MediaContainer: { Hub: [] } });
     if (p === "/plex/photo/:/transcode") { res.writeHead(200, { "Content-Type": "image/jpeg" }); return res.end(Buffer.from([0xff, 0xd8, 0xff])); }
 
     send(404, { message: `mock: no route for ${m} ${p}` });

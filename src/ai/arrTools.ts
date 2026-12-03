@@ -14,6 +14,7 @@ import type { Store, TrackedRequest } from "../core/db.js";
 import { ApiError } from "../core/http.js";
 import type { ArrApi } from "../redownload/arr.js";
 import { MediaStatus, type SeerrClient } from "../services/seerr.js";
+import { describeItem, type LibItem, type LibraryIndex } from "./library.js";
 
 type Json = Record<string, any>;
 
@@ -28,6 +29,8 @@ export interface ToolCtx {
 export interface ExtraTool {
   name: string;
   adminOnly?: boolean;
+  /** Changes something (searches, retries): not for website accounts nobody has linked. */
+  action?: boolean;
   description: string;
   inputSchema: Record<string, unknown>;
   run(args: Record<string, unknown>, ctx: ToolCtx): Promise<string>;
@@ -38,6 +41,8 @@ export interface ArrToolDeps {
   radarr?: ArrApi;
   sonarr?: ArrApi;
   store: Store;
+  /** What's actually on Plex (the source of truth for "do we have it?"). */
+  library?: LibraryIndex;
   /** Display name for a Discord user ID. */
   name?: (discordId: string) => Promise<string>;
 }
@@ -117,6 +122,8 @@ interface Resolved {
   seerr?: Json;
   movie?: Json;
   series?: Json;
+  /** On Plex: the item; null when Plex was checked and doesn't have it; undefined when Plex isn't connected. */
+  plex?: LibItem | null;
 }
 
 /** Is a queue item stuck (as opposed to downloading normally)? Returns the reason. */
@@ -160,8 +167,24 @@ function historyLines(items: Json[], max: number, labelFor?: (h: Json) => string
   return out;
 }
 
+/**
+ * What people type vs. the title: "severance season 2" / "severance s02" →
+ * "severance" (season 2). Quotes and "?" go too. ("… movie" endings are
+ * handled by the library search, which tries the title with and without them.)
+ */
+export function cleanQuery(raw: string): { query: string; season?: number } {
+  let q = raw.replace(/["“”?]/g, " ").replace(/\s+/g, " ").trim();
+  let season: number | undefined;
+  const m = /\s(?:season|series)\s*0*(\d{1,2})\b|\ss0*(\d{1,2})(?:e\d{1,3})?\b/i.exec(q);
+  if (m) {
+    season = Number(m[1] ?? m[2]);
+    q = (q.slice(0, m.index) + q.slice(m.index + m[0].length)).trim();
+  }
+  return { query: q || raw.trim(), season };
+}
+
 export function arrTools(d: ArrToolDeps): ExtraTool[] {
-  const { seerr, radarr, sonarr } = d;
+  const { seerr, radarr, sonarr, library } = d;
   const cooldowns = new Map<string, number>();
   const releases = new Map<string, Map<string, { app: "radarr" | "sonarr"; guid: string; indexerId: number; title: string }>>();
   let libraryCache: { at: number; series: Json[] } | undefined;
@@ -189,11 +212,23 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
       if (tvdbId) series = (await sonarr.call<Json[]>(`/series`, { query: { tvdbId } }))[0];
       series ??= (await allSeries()).find((s) => s.tmdbId === r.tmdbId);
     }
-    const title = (seerrDetails as Json | undefined)?.title ?? (seerrDetails as Json | undefined)?.name ?? movie?.title ?? series?.title;
+    const sd = seerrDetails as Json | undefined;
+    const yearRaw = sd?.releaseDate ?? sd?.firstAirDate;
+    let title: string | undefined = sd?.title ?? sd?.name ?? movie?.title ?? series?.title;
+    let year: number | undefined = movie?.year ?? series?.year ?? (yearRaw ? Number(String(yearRaw).slice(0, 4)) : undefined);
+    let plex: LibItem | null | undefined;
+    if (library) {
+      const ids = {
+        tmdbId: r.tmdbId,
+        tvdbId: sd?.externalIds?.tvdbId ?? series?.tvdbId,
+        imdbId: sd?.externalIds?.imdbId ?? movie?.imdbId ?? series?.imdbId,
+      };
+      plex = (await library.find(r.kind, ids, title, year).catch(() => undefined)) ?? null;
+      title ??= plex?.title;
+      year ??= plex?.year;
+    }
     if (!title) throw new ToolError(`I couldn't find ${ref} anywhere. Use find_title to get the right ref.`);
-    const yearRaw = (seerrDetails as Json | undefined)?.releaseDate ?? (seerrDetails as Json | undefined)?.firstAirDate;
-    const year = movie?.year ?? series?.year ?? (yearRaw ? Number(String(yearRaw).slice(0, 4)) : undefined);
-    return { ref, kind: r.kind, tmdbId: r.tmdbId, title, label: year ? `${title} (${year})` : title, seerr: seerrDetails as Json | undefined, movie, series };
+    return { ref, kind: r.kind, tmdbId: r.tmdbId, title, label: year ? `${title} (${year})` : title, seerr: sd, movie, series, plex };
   }
 
   /** Who asked for it: Seerr requests, and people the bot is tracking it for. */
@@ -214,19 +249,52 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
 
   // ---- title_status ------------------------------------------------------------
 
+  /** Is it on Plex? From Plex itself when the bot has Plex, otherwise Seerr's view. */
+  function onPlex(t: Resolved): boolean {
+    if (t.plex !== undefined) return t.plex !== null;
+    const st = t.seerr?.mediaInfo?.status as number | undefined;
+    return st === MediaStatus.AVAILABLE || st === MediaStatus.PARTIALLY_AVAILABLE;
+  }
+
+  async function plexLines(t: Resolved, season?: number): Promise<string[]> {
+    const seerrStatus = t.seerr?.mediaInfo?.status as number | undefined;
+    if (t.plex === undefined) {
+      const fromArr = t.movie?.hasFile ? "downloaded" : t.kind === "movie" ? "not on Plex" : "unknown";
+      return [`Plex: ${seerrStatus ? (SEERR_STATUS[seerrStatus] ?? "not on Plex") : fromArr} (Seerr's view: Plex isn't connected to the bot, so I can't check its library)`];
+    }
+    if (!t.plex) {
+      const seerrSays = seerrStatus === MediaStatus.AVAILABLE || seerrStatus === MediaStatus.PARTIALLY_AVAILABLE;
+      return [
+        `Plex: ❌ not in Plex's library (checked by ID and title against ${library!.summary()})${
+          seerrSays ? `. Seerr thinks it's on Plex, so it may have been removed, or Plex matched the file to a different title: library_search ${args({ query: t.title })} to look by name.` : ""
+        }`,
+      ];
+    }
+    const out = [`Plex: ${describeItem(t.plex, (x) => ago(x)).replace(/^.*?✅ /, "✅ ")}`];
+    if (t.kind === "show") {
+      const seasons = (await library!.seasons(t.plex).catch(() => [])).filter((x) => x.season > 0);
+      if (seasons.length) {
+        out.push(`On Plex by season: ${seasons.map((x) => `S${x.season} ${x.episodes} ep${x.episodes === 1 ? "" : "s"}`).join(", ")}`);
+        if (season !== undefined && !seasons.some((x) => x.season === season)) out.push(`Season ${season}: not on Plex.`);
+      }
+    }
+    return out;
+  }
+
   async function movieStatus(t: Resolved, ctx: ToolCtx): Promise<string> {
     const lines: string[] = [`${t.label} · movie · ref ${t.ref}`];
     const diag: string[] = [];
     const next: string[] = [];
-    const seerrStatus = t.seerr?.mediaInfo?.status as number | undefined;
-    lines.push(`Plex: ${seerrStatus ? (SEERR_STATUS[seerrStatus] ?? "not on Plex") : t.movie?.hasFile ? "downloaded" : "not on Plex"}`);
+    const have = onPlex(t);
+    lines.push(...(await plexLines(t)));
     const reqs = await requestLines(t);
     lines.push(reqs.length ? `Requests:\n${reqs.join("\n")}` : seerr ? "Requests: nobody has asked for it." : "Requests: unknown (Seerr isn't connected to the bot).");
     const m = t.movie;
     if (!radarr) lines.push("Radarr: not connected to the bot.");
     else if (!m) {
       lines.push("Radarr: not in Radarr.");
-      if (!reqs.length && seerr) {
+      if (have) diag.push("It's on Plex (added outside Radarr).");
+      else if (!reqs.length && seerr) {
         diag.push("Nobody has asked for it yet.");
         next.push(`request_movie ${args({ query: t.title })}: ask for it (shows the usual request card).`);
       } else diag.push("It was requested but never reached Radarr. An admin should check Seerr's Radarr connection.");
@@ -244,8 +312,10 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
 
       const stuck = queue.find((q) => stuckReason(q));
       if (m.hasFile) {
-        diag.push(seerrStatus === MediaStatus.AVAILABLE ? "It's downloaded and on Plex." : "It's downloaded; Plex should show it after its next library scan.");
+        diag.push(have ? "It's downloaded and on Plex." : "It's downloaded; Plex should show it after its next library scan.");
         next.push("If the copy is bad (glitches, audio, wrong movie): redownload_start, which shows a replacement first.");
+      } else if (have && t.plex) {
+        diag.push("It's on Plex, from a copy Radarr doesn't manage. Nothing to do.");
       } else if (stuck) {
         diag.push(`The download is stuck: ${stuckReason(stuck)}.`);
         next.push(`retry_download ${args({ ref: t.ref, queue_id: stuck.id })}: drop this copy, block it, and look for another.`);
@@ -264,7 +334,8 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
         if (ctx.admin) next.push(`list_releases ${args({ ref: t.ref })}: see every copy out there, and why each was skipped.`);
       }
     }
-    if (!radarr && seerrStatus !== MediaStatus.AVAILABLE) diag.push("I can only see Seerr's view (Radarr isn't connected to the bot).");
+    if (!radarr && !have) diag.push("I can't see Radarr (it isn't connected to the bot).");
+    if (!radarr && have) diag.push("It's on Plex.");
     return finish(lines, diag, next);
   }
 
@@ -272,15 +343,16 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
     const lines: string[] = [`${t.label} · show · ref ${t.ref}`];
     const diag: string[] = [];
     const next: string[] = [];
-    const seerrStatus = t.seerr?.mediaInfo?.status as number | undefined;
-    lines.push(`Plex: ${seerrStatus ? (SEERR_STATUS[seerrStatus] ?? "not on Plex") : "unknown"}`);
+    const have = onPlex(t);
+    lines.push(...(await plexLines(t, season)));
     const reqs = await requestLines(t);
     lines.push(reqs.length ? `Requests:\n${reqs.join("\n")}` : seerr ? "Requests: nobody has asked for it." : "Requests: unknown (Seerr isn't connected to the bot).");
     const s = t.series;
     if (!sonarr) lines.push("Sonarr: not connected to the bot.");
     else if (!s) {
       lines.push("Sonarr: not in Sonarr.");
-      if (!reqs.length && seerr) {
+      if (have) diag.push("It's on Plex (added outside Sonarr), so Sonarr won't fetch new episodes for it.");
+      else if (!reqs.length && seerr) {
         diag.push("Nobody has asked for it yet.");
         next.push(`request_series ${args({ query: t.title })}: ask for it (shows the usual request card).`);
       } else diag.push("It was requested but never reached Sonarr. An admin should check Seerr's Sonarr connection.");
@@ -355,6 +427,7 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
       }
       if (season !== undefined && !numbers.includes(season)) diag.push(`Sonarr doesn't list a season ${season}.`);
     }
+    if (!sonarr) diag.push(have ? "It's on Plex." : "I can't see Sonarr (it isn't connected to the bot).");
     return finish(lines, diag, next);
   }
 
@@ -387,37 +460,121 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
     {
       name: "find_title",
       description:
-        "Start here for any question about a movie or show. Finds titles by name and gives each one a ref (e.g. movie/438631) plus a one-line status (on Plex, requested, not requested). Then use title_status with the ref.",
+        "Start here for any question about a movie or show, including \"do we have X?\". Finds titles by name and gives each a ref (e.g. movie/438631) and its status: ✅ on Plex (checked against Plex's own library), requested, or not requested. Then title_status with the ref for details.",
       inputSchema: { type: "object", properties: { query: { type: "string", description: "Title, optionally with the year." }, type: { type: "string", enum: ["movie", "show", "any"], description: "Narrow to movies or shows." } }, required: ["query"] },
       async run(a) {
-        needSeerrOrArr();
-        const query = String(a.query ?? "").trim();
-        if (!query) throw new ToolError("Give me a title to look for.");
+        if (!library) needSeerrOrArr();
+        const raw = String(a.query ?? "").trim();
+        if (!raw) throw new ToolError("Give me a title to look for.");
+        const { query, season } = cleanQuery(raw);
         const want = a.type === "movie" || a.type === "show" ? a.type : "any";
+        const kindFilter = want === "any" ? undefined : want;
         const rows: string[] = [];
+        const shown = new Set<LibItem>();
+        // Plex first: what's actually in the library, matched forgivingly.
+        const lib = library ? await library.search(query, kindFilter).catch(() => undefined) : undefined;
+        const strong = (lib?.matches ?? []).filter((m) => m.score >= 0.75);
+
+        const status = async (kind: "movie" | "show", tmdbId: number, title: string, year: number | undefined, seerrStatus?: number): Promise<string> => {
+          if (library) {
+            const item = await library.find(kind, { tmdbId }, title, year).catch(() => undefined);
+            if (item) {
+              shown.add(item);
+              return describeItem(item, (x) => ago(x)).replace(/^.*?✅ /, "✅ ");
+            }
+            const was = seerrStatus === MediaStatus.AVAILABLE || seerrStatus === MediaStatus.PARTIALLY_AVAILABLE ? " (Seerr thinks it's on Plex, but Plex's library doesn't have it)" : "";
+            const req = seerrStatus && !was ? SEERR_STATUS[seerrStatus] : undefined;
+            return `not on Plex${was}${req && seerrStatus !== MediaStatus.DELETED ? `; ${req}` : seerrStatus === MediaStatus.DELETED ? "; it was deleted" : ""}`;
+          }
+          return seerrStatus ? (SEERR_STATUS[seerrStatus] ?? "not requested") : "not requested";
+        };
+
         if (seerr) {
           for (const r of (await seerr.search(query)).filter((x) => x.mediaType === "movie" || x.mediaType === "tv")) {
             const kind = r.mediaType === "movie" ? "movie" : "show";
             if (want !== "any" && want !== kind) continue;
             const y = (r.releaseDate ?? r.firstAirDate ?? "").slice(0, 4);
-            const status = r.mediaInfo?.status ? (SEERR_STATUS[r.mediaInfo.status] ?? "not requested") : "not requested";
-            rows.push(`${rows.length + 1}. ${r.title ?? r.name}${y ? ` (${y})` : ""} · ${kind} · ref ${kind}/${r.id} · ${status}`);
+            const st = await status(kind, r.id, r.title ?? r.name ?? "", y ? Number(y) : undefined, r.mediaInfo?.status);
+            rows.push(`${rows.length + 1}. ${r.title ?? r.name}${y ? ` (${y})` : ""} · ${kind} · ref ${kind}/${r.id} · ${st}`);
             if (rows.length >= 6) break;
           }
         } else {
           if (radarr && want !== "show") {
             for (const m of (await radarr.call<Json[]>(`/movie/lookup`, { query: { term: query } })).slice(0, 4)) {
-              if (m.tmdbId) rows.push(`${rows.length + 1}. ${m.title} (${m.year}) · movie · ref movie/${m.tmdbId} · ${m.id ? (m.hasFile ? "downloaded" : "in Radarr") : "not requested"}`);
+              if (!m.tmdbId) continue;
+              const st = library ? await status("movie", m.tmdbId, m.title, m.year) : m.id ? (m.hasFile ? "downloaded" : "in Radarr") : "not requested";
+              rows.push(`${rows.length + 1}. ${m.title} (${m.year}) · movie · ref movie/${m.tmdbId} · ${st}`);
             }
           }
           if (sonarr && want !== "movie") {
-            for (const s of (await sonarr.call<Json[]>(`/series/lookup`, { query: { term: query } })).slice(0, 4)) {
-              if (s.tmdbId) rows.push(`${rows.length + 1}. ${s.title} (${s.year}) · show · ref show/${s.tmdbId} · ${s.id ? "in Sonarr" : "not requested"}`);
+            for (const x of (await sonarr.call<Json[]>(`/series/lookup`, { query: { term: query } })).slice(0, 4)) {
+              if (!x.tmdbId) continue;
+              const st = library ? await status("show", x.tmdbId, x.title, x.year) : x.id ? "in Sonarr" : "not requested";
+              rows.push(`${rows.length + 1}. ${x.title} (${x.year}) · show · ref show/${x.tmdbId} · ${st}`);
             }
           }
         }
-        if (!rows.length) return `Nothing matched "${query}". Try another spelling, fewer words, or the year.`;
-        return `Matches for "${query}":\n${rows.join("\n")}\nNext: title_status ${args({ ref: "<ref>" })} for the full picture. To ask for something new: request_movie or request_series.`;
+        // On Plex but not among the search results above (another spelling, a foreign title, a different year).
+        const extra = strong.filter((m) => !shown.has(m.item)).slice(0, 4);
+        const out: string[] = [];
+        if (rows.length) out.push(`Matches for "${query}":`, ...rows);
+        if (extra.length) out.push(`${rows.length ? "Also on Plex" : `On Plex, matching "${query}"`}:`, ...extra.map((m) => `• ${describeItem(m.item, (x) => ago(x))}`));
+        if (!out.length) {
+          return `Nothing matched "${query}"${library ? `, and it isn't on Plex (checked ${library.summary()}, plus Plex's own search)` : ""}. Try another spelling, fewer words, or the year.`;
+        }
+        if (library) out.push(`(Plex statuses come from Plex's library itself: ${library.summary()}.)`);
+        if (season !== undefined) out.push(`You asked about season ${season}: title_status ${args({ ref: "<ref>", season })} shows which of its episodes are on Plex.`);
+        out.push(`Next: title_status ${args({ ref: "<ref>" })} for the full picture. To ask for something new: request_movie or request_series.`);
+        return out.join("\n");
+      },
+    },
+    {
+      name: "library_search",
+      description:
+        "Search what's on Plex right now, by title (forgiving: typos, missing \"The\", \"Part 2\" vs \"Part II\", with or without the year). Use it before ever saying we don't have something, and to browse the library. Returns each match with its ref, library, quality, seasons/episodes and when it was added.",
+      inputSchema: {
+        type: "object",
+        properties: { query: { type: "string", description: "A title or part of one, optionally with the year." }, type: { type: "string", enum: ["movie", "show", "any"] } },
+        required: ["query"],
+      },
+      async run(a) {
+        if (!library) throw new ToolError("Plex isn't connected to the bot, so I can't search its library. Use find_title (Seerr's view) instead.");
+        const raw = String(a.query ?? "").trim();
+        if (!raw) throw new ToolError("Give me a title to look for.");
+        const { query, season } = cleanQuery(raw);
+        const kind = a.type === "movie" || a.type === "show" ? a.type : undefined;
+        const { matches, checked } = await library.search(query, kind);
+        if (!matches.length) {
+          return `Not on Plex: nothing matches "${query}" (checked ${checked} just now, plus Plex's own search).\nNext: find_title ${args({ query })} to see whether it's requested or can be requested.`;
+        }
+        const best = matches[0]!;
+        const sure = best.score >= 0.9 ? "exact" : best.score >= 0.75 ? "close" : "loose";
+        const lines = matches.map((m, k) => `${k + 1}. ${describeItem(m.item, (x) => ago(x))}${m.score < 0.75 ? " · (loose match: check it's the one they mean)" : ""}`);
+        const head = sure === "loose" ? `No exact match for "${query}" on Plex. Closest titles:` : `On Plex, matching "${query}":`;
+        const name = `${best.item.title}${best.item.year ? ` (${best.item.year})` : ""}`;
+        const tail =
+          sure === "loose"
+            ? `None of these is an exact match. If none is what they meant, it isn't on Plex: find_title ${args({ query })} to check requests.`
+            : sure === "close"
+              ? `Closest: ${name}, not an exact title match. Make sure it's the one they mean (another year, sequel or version is a different title).`
+              : `Best match: ${name} is on Plex.`;
+        const extra = season !== undefined ? `\nFor season ${season}: title_status ${args({ ref: best.item.tmdbId ? `${best.item.kind}/${best.item.tmdbId}` : "<ref>", season })}.` : "";
+        return `${head}\n${lines.join("\n")}\n${tail} (Checked ${checked}.)${extra}`;
+      },
+    },
+    {
+      name: "recently_added",
+      description: "The newest movies and shows on Plex, newest first.",
+      inputSchema: {
+        type: "object",
+        properties: { type: { type: "string", enum: ["movie", "show", "any"] }, limit: { type: "integer", minimum: 1, maximum: 30, description: "How many (default 15)." } },
+      },
+      async run(a) {
+        if (!library) throw new ToolError("Plex isn't connected to the bot. recent_activity shows what Radarr/Sonarr imported instead.");
+        const kind = a.type === "movie" || a.type === "show" ? a.type : undefined;
+        const items = await library.recent(kind, Math.min(30, Math.max(1, Number(a.limit) || 15)));
+        if (!items.length) return "Nothing on Plex yet.";
+        return `Newest on Plex:\n${items.map((i, k) => `${k + 1}. ${describeItem(i, (x) => ago(x))}`).join("\n")}\n(For new episodes of shows already on Plex: recent_activity.)`;
       },
     },
     {
@@ -529,6 +686,7 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
     },
     {
       name: "search_again",
+      action: true,
       description:
         "Tells Radarr or Sonarr to look for a copy right now: a movie, a show's missing episodes, one season, or one episode. Use it when title_status says nothing was found. Results take a minute or two; check title_status afterwards.",
       inputSchema: { type: "object", properties: { ref, season: seasonProp, episode: { type: "integer", minimum: 1, description: "Shows: one episode in that season." } }, required: ["ref"] },
@@ -570,6 +728,7 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
     },
     {
       name: "retry_download",
+      action: true,
       description:
         "Fixes a stuck or failed download: removes it from the download client, blocks that release so it isn't picked again, and searches for another copy. Needs the queue_id from title_status or downloads. For members it only works on downloads that really are stuck.",
       inputSchema: { type: "object", properties: { ref, queue_id: { type: "integer", description: "From title_status or downloads." } }, required: ["ref", "queue_id"] },
@@ -704,6 +863,8 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
   return tools.filter((x) => {
     // Only offer what the connected apps can do.
     if (["downloads", "upcoming", "recent_activity", "search_again", "retry_download", "list_releases", "grab_release", "remove_download", "set_monitored"].includes(x.name)) return Boolean(radarr || sonarr);
+    if (x.name === "library_search" || x.name === "recently_added") return Boolean(library);
+    if (x.name === "find_title") return Boolean(seerr || radarr || sonarr || library);
     return Boolean(seerr || radarr || sonarr);
   });
 }

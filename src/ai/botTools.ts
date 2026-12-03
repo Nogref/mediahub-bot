@@ -10,8 +10,13 @@
  * Tools: one per slash command the person may use (request_movie,
  * redownload_start, missing, …), plus press_button and suggest_values.
  * Not offered: /ask, /setup and /suggest (it opens a form).
+ *
+ * On the Open WebUI website itself (a chat that isn't a Discord conversation)
+ * the person is found by the X-OpenWebUI-User-Id header: an account an admin
+ * linked to a Discord member (/admin web link) gets that member's tools and
+ * powers; any other account gets the look-up tools only.
  */
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Router } from "express";
 import type { Client, Guild, GuildMember, TextBasedChannel, User } from "discord.js";
 import type { Access } from "../core/access.js";
@@ -19,8 +24,9 @@ import { log } from "../core/logger.js";
 import type { CommandSpec, Registry } from "../core/registry.js";
 import type { Store } from "../core/db.js";
 import type { AiHelper, Conversation } from "./helper.js";
-import { VirtualAutocomplete, VirtualCommand, VirtualComponent, describeShown, type Shown, type VirtualDeps } from "./virtual.js";
+import { VirtualAutocomplete, VirtualCommand, VirtualComponent, describeShown, type Poster, type Shown, type VirtualDeps } from "./virtual.js";
 import { toolFailure, type ExtraTool } from "./arrTools.js";
+import type { WebLinks } from "./webLinks.js";
 
 const BLOCKED = /^(ask|suggest|setup)( |$)/;
 const KEY_KV = "ai.botToolsKey";
@@ -86,6 +92,24 @@ export function schemaFor(spec: CommandSpec): Record<string, unknown> {
   return { type: "object", properties, ...(required.length ? { required } : {}) };
 }
 
+/**
+ * Who a tool call is for: a Discord conversation (Conversation fits this), or
+ * someone chatting on the Open WebUI website ("web").
+ */
+export interface Caller {
+  /** Per-chat memory (buttons shown, release lists). */
+  id: string;
+  where: Conversation["where"] | "web";
+  /** The Discord member. Empty for a website account nobody has linked. */
+  ownerId: string;
+  ownerName: string;
+  channelId?: string;
+}
+
+const isWeb = (c: Caller) => c.where === "web";
+const NOT_LINKED =
+  "This website account isn't linked to a Discord member yet, so I can only look things up (find_title, library_search, title_status, downloads, upcoming, recently_added). To request or fix things, an admin links it with /admin web link in Discord.";
+
 export interface BotToolsDeps {
   client: Client;
   guild: () => Guild | undefined;
@@ -95,6 +119,8 @@ export interface BotToolsDeps {
   key: string;
   /** Tools that aren't slash commands (Radarr/Sonarr look-ups and fixes). */
   extra?: ExtraTool[];
+  /** Website accounts linked to Discord members. */
+  links?: WebLinks;
 }
 
 export class BotTools {
@@ -116,16 +142,26 @@ export class BotTools {
     return Boolean(member) && this.d.access.check({ member, memberPermissions: member!.permissions } as never, "admin") === null;
   }
 
-  private extras(admin: boolean): ToolDef[] {
-    return (this.d.extra ?? []).filter((t) => admin || !t.adminOnly).map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+  private extras(admin: boolean, lookupsOnly = false): ToolDef[] {
+    return (this.d.extra ?? [])
+      .filter((t) => (admin || !t.adminOnly) && (!lookupsOnly || (!t.adminOnly && !t.action)))
+      .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
   }
 
-  async list(conv?: Conversation): Promise<ToolDef[]> {
+  /** A website user, from Open WebUI's user ID (and the chat they're in). */
+  webCaller(owuiUserId: string, chatId: string): Caller {
+    const link = this.d.links?.get(owuiUserId);
+    return { id: `web:${chatId || owuiUserId}`, where: "web", ownerId: link?.discordId ?? "", ownerName: link?.owuiName ?? `website user ${owuiUserId.slice(0, 8)}` };
+  }
+
+  async list(conv?: Caller): Promise<ToolDef[]> {
     // The automatic stall fixer has no conversation to show cards in: just the look-up/fix tools.
     if (conv?.where === "fix") return this.extras(true);
+    const member = conv?.ownerId ? await this.member(conv.ownerId) : null;
+    // A website account nobody linked (or whose member left the server): look-ups only.
+    if (conv && isWeb(conv) && !member) return this.extras(false, true);
     const registry = this.d.registry();
     if (!registry) return [];
-    const member = conv ? await this.member(conv.ownerId) : null;
     const tools: ToolDef[] = registry.specs
       .filter((s) => !BLOCKED.test(s.key) && this.allowed(member, s))
       .map((s) => ({
@@ -178,16 +214,20 @@ export class BotTools {
     return this.d.registry()?.specs.find((s) => s.key === want || toolName(s.key) === toolName(want));
   }
 
-  async call(conv: Conversation | undefined, name: string, args: Record<string, unknown>): Promise<CallResult> {
+  async call(conv: Caller | undefined, name: string, args: Record<string, unknown>): Promise<CallResult> {
     const fail = (text: string): CallResult => ({ content: [{ type: "text", text }], isError: true });
-    if (!conv) return fail("The bot's tools only work while chatting with someone in Discord.");
+    if (!conv) return fail("The bot's tools only work in a chat it knows: a Discord conversation, or a chat on the website.");
+    const web = isWeb(conv);
+    const who = conv.where === "fix" ? "stall fixer" : `${conv.ownerName}${web && conv.ownerId ? " (website)" : ""}`;
     const extra = this.d.extra?.find((t) => t.name === name);
     if (extra) {
-      const admin = conv.where === "fix" || this.isAdmin(await this.member(conv.ownerId));
+      const member = conv.ownerId ? await this.member(conv.ownerId) : null;
+      if (web && !member && (extra.adminOnly || extra.action)) return fail(NOT_LINKED);
+      const admin = conv.where === "fix" || this.isAdmin(member);
       if (extra.adminOnly && !admin) return fail(`${name} is for admins. title_status shows what members can do next.`);
       try {
         const text = await extra.run(args, { admin, convId: conv.id, userId: conv.ownerId });
-        log.info(`ai: ${conv.where === "fix" ? "stall fixer" : conv.ownerName} used ${name}${Object.keys(args).length ? ` ${JSON.stringify(args).slice(0, 160)}` : ""}`);
+        log.info(`ai: ${who} used ${name}${Object.keys(args).length ? ` ${JSON.stringify(args).slice(0, 160)}` : ""}`);
         return { content: [{ type: "text", text }] };
       } catch (err) {
         return fail(toolFailure(err));
@@ -196,10 +236,10 @@ export class BotTools {
     if (conv.where === "fix") return fail("The stall fixer can only use the look-up and fix tools.");
     const registry = this.d.registry();
     const guild = this.d.guild();
-    const post = this.d.helper.outletFor(conv.id)?.post;
+    const post = web ? this.webPoster(conv.id) : this.d.helper.outletFor(conv.id)?.post;
     if (!registry || !guild || !post) return fail("The bot isn't ready to show anything right now.");
-    const member = await this.member(conv.ownerId);
-    if (!member) return fail("They aren't a member of the Discord server.");
+    const member = conv.ownerId ? await this.member(conv.ownerId) : null;
+    if (!member) return fail(web ? NOT_LINKED : "They aren't a member of the Discord server.");
 
     const shownNow = new Map<string, Shown>();
     const buttons = this.shown.get(conv.id) ?? new Map<string, Shown>();
@@ -221,7 +261,8 @@ export class BotTools {
       await sleep(SETTLE_MS); // trackers and the like finish their first edit a moment later
       if (neededForm) return fail(`${what} opens a form, which only they can fill in. Ask them to type it themselves.`);
       const text = describeShown([...shownNow.values()]);
-      return { content: [{ type: "text" as const, text: text ? `Shown to them in Discord:\n${text}` : `${what} finished without showing anything.` }] };
+      const where = web ? "The bot's reply (summarize it for them; you can press its buttons with press_button)" : "Shown to them in Discord";
+      return { content: [{ type: "text" as const, text: text ? `${where}:\n${text}` : `${what} finished without showing anything.` }] };
     };
 
     try {
@@ -231,7 +272,7 @@ export class BotTools {
         if (!target) return fail("That button isn't on anything shown in this conversation. Use a button id from an earlier result.");
         const choice = args.choice === undefined ? undefined : [String(args.choice)];
         const vi = new VirtualComponent(deps, id, target, choice);
-        log.info(`ai: ${conv.ownerName} (via AI) pressed ${id}`);
+        log.info(`ai: ${who} (via AI) pressed ${id}`);
         await registry.handle(vi as never);
         return report(vi.neededForm, "That button");
       }
@@ -257,7 +298,7 @@ export class BotTools {
         if (u) users.set(String(raw), u);
       }
       const vi = new VirtualCommand(deps, spec.key, args, users);
-      log.info(`ai: ${conv.ownerName} (via AI) ran /${spec.key}${Object.keys(args).length ? ` ${JSON.stringify(args).slice(0, 200)}` : ""}`);
+      log.info(`ai: ${who} (via AI) ran /${spec.key}${Object.keys(args).length ? ` ${JSON.stringify(args).slice(0, 200)}` : ""}`);
       await registry.handle(vi as never);
       return report(vi.neededForm, `/${spec.key}`);
     } catch (err) {
@@ -268,6 +309,31 @@ export class BotTools {
 
   forget(convId: string) {
     this.shown.delete(convId);
+    this.web.delete(convId);
+  }
+
+  /** What commands showed in each website chat (the cards, kept up to date as they change). */
+  private readonly web = new Map<string, { at: number; posts: Map<string, Record<string, unknown>> }>();
+
+  private webPoster(convId: string): Poster {
+    let chat = this.web.get(convId);
+    if (!chat) {
+      chat = { at: Date.now(), posts: new Map() };
+      this.web.set(convId, chat);
+      // Website chats don't end the way Discord conversations do: forget ones idle for a day.
+      for (const [k, v] of this.web) if (Date.now() - v.at > 86_400_000) this.forget(k);
+    }
+    const posts = chat.posts;
+    chat.at = Date.now();
+    return async (p) => {
+      const id = `web-${randomUUID()}`;
+      posts.set(id, p);
+      return {
+        id,
+        edit: async (e) => void posts.set(id, { ...(posts.get(id) ?? {}), ...e }),
+        delete: async () => void posts.delete(id),
+      };
+    };
   }
 
   // ---- MCP over HTTP -------------------------------------------------------------
@@ -288,8 +354,10 @@ export class BotTools {
         return void res.status(400).json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
       }
       const chatId = String(req.headers["x-chat-id"] ?? "").trim();
-      const conv = chatId ? this.d.helper.byChatId(chatId) : undefined;
-      if (chatId && !conv) log.debug(`ai: bot tools called for chat ${chatId}, which isn't a Discord conversation`);
+      const owuiUser = String(req.headers["x-openwebui-user-id"] ?? "").trim();
+      // A Discord conversation's chat, or else someone on the website.
+      const conv: Caller | undefined = (chatId ? this.d.helper.byChatId(chatId) : undefined) ?? (owuiUser ? this.webCaller(owuiUser, chatId) : undefined);
+      if (!conv) log.debug(`ai: bot tools called without a chat or user${chatId ? ` (chat ${chatId})` : ""}`);
       const batch = Array.isArray(body) ? body : [body];
       const answers = (await Promise.all(batch.map((m) => this.rpc(m as Record<string, unknown>, conv)))).filter(Boolean);
       if (!answers.length) return void res.status(202).end();
@@ -298,7 +366,30 @@ export class BotTools {
     for (const m of ["get", "delete"] as const) router[m]("/mcp", (_req, res) => void res.status(405).set("Allow", "POST").end());
   }
 
-  private async rpc(msg: Record<string, unknown>, conv?: Conversation): Promise<Record<string, unknown> | undefined> {
+  /** Added to the model's prompt by Open WebUI (on the website and in Discord conversations alike). */
+  async instructions(conv?: Caller): Promise<string> {
+    const intro = "These are the media server's own tools (the same as its Discord bot's commands), plus the Plex library and the download apps.";
+    // Discord conversations get all of this (and more) in the bot's own prompt.
+    if (conv && !isWeb(conv)) return intro;
+    const lines = [
+      intro,
+      '- "Do we have X?" / "is X on Plex?": find_title and library_search check Plex\'s own library and mark what\'s there with ✅ on Plex. Never say something isn\'t on Plex until library_search with a shorter or differently spelled title (no "The", no year, no subtitle) also finds nothing. If there\'s a close match (another year, a sequel, the US version), name it instead of saying no.',
+      "- Anything about one title: find_title gives its ref (movie/438631, show/1399); title_status with the ref shows Plex (season by season for shows), requests, downloads and a Diagnosis with Next steps. Follow the Next steps, then run title_status again to check before you answer.",
+      "- Ask for new titles with request_movie or request_series (they show the request card); never add titles to Radarr or Sonarr another way.",
+    ];
+    if (conv) {
+      const member = conv.ownerId ? await this.member(conv.ownerId) : null;
+      if (member) {
+        lines.push(
+          `- You're talking with ${member.displayName} on the website. Their account is linked to their Discord account, so commands run as them${this.isAdmin(member) ? " (they're an admin)" : ""}. Live request trackers go to their Discord DMs.`,
+          "- Command results come back as text: tell them what happened in a sentence or two. To pick a search result or press any other button, use press_button with its button id.",
+        );
+      } else lines.push(`- This website account isn't linked to a Discord member, so only look-ups work. To request or fix things, an admin has to link it with /admin web link in Discord.`);
+    }
+    return lines.join("\n");
+  }
+
+  private async rpc(msg: Record<string, unknown>, conv?: Caller): Promise<Record<string, unknown> | undefined> {
     const id = msg?.id;
     if (id === undefined || id === null) return undefined; // a notification
     const ok = (result: unknown) => ({ jsonrpc: "2.0", id, result });
@@ -309,6 +400,7 @@ export class BotTools {
           protocolVersion: typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-06-18",
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "mediahub-bot", version: "1.0.0" },
+          instructions: await this.instructions(conv),
         });
       case "ping":
         return ok({});

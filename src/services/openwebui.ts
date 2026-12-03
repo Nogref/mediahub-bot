@@ -242,9 +242,18 @@ export class OpenWebUIClient {
       path: "",
       auth_type: "bearer",
       key: t.key,
-      headers: { "X-Chat-Id": "{{CHAT_ID}}" },
-      config: { ...(prev?.config ?? {}), enable: true, function_name_filter_list: prev?.config?.function_name_filter_list ?? "" },
-      info: { ...(prev?.info ?? {}), id: t.id, name: t.name, description: "The Discord bot's own commands, for its AI helper" },
+      // Which chat (a Discord conversation, or a chat on the website) and which website user is asking.
+      headers: { "X-Chat-Id": "{{CHAT_ID}}", "X-OpenWebUI-User-Id": "{{USER_ID}}" },
+      config: {
+        ...(prev?.config ?? {}),
+        enable: true,
+        function_name_filter_list: prev?.config?.function_name_filter_list ?? "",
+        // Everyone on the website may connect (Open WebUI's default is admins only); the bot itself
+        // decides what each person can do (linked accounts: their Discord powers; others: look-ups).
+        // Access set by hand in Open WebUI is kept.
+        access_grants: prev?.config?.access_grants ?? [{ principal_type: "user", principal_id: "*", permission: "read" }],
+      },
+      info: { ...(prev?.info ?? {}), id: t.id, name: t.name, description: "The Discord bot: requests, the Plex library, downloads and fixes" },
     };
     if (prev && JSON.stringify(prev) === JSON.stringify(want)) return "unchanged";
     const next = at >= 0 ? list.map((c, k) => (k === at ? want : c)) : [...list, want];
@@ -268,6 +277,14 @@ export class OpenWebUIClient {
     } catch (err) {
       return err instanceof ApiError && err.body && typeof err.body === "object" && "detail" in err.body ? String((err.body as { detail: unknown }).detail) : (err as Error).message;
     }
+  }
+
+  /** Website accounts matching a name or email (any signed-in user may search). */
+  async searchUsers(query: string): Promise<Array<{ id: string; name: string; email?: string; role?: string }>> {
+    type U = { id: string; name?: string; email?: string; role?: string };
+    const res = await this.call<{ users?: U[] } | U[]>("/api/v1/users/search", { query: { query: query || undefined }, timeoutMs: 10_000 });
+    const users = Array.isArray(res) ? res : (res.users ?? []);
+    return users.map((u) => ({ id: u.id, name: u.name || u.email || u.id, email: u.email, role: u.role }));
   }
 
   async setTitle(chatId: string, title: string): Promise<void> {

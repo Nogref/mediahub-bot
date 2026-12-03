@@ -11,6 +11,7 @@ import { setDefaultTimeout } from "../dist/core/http.js";
 import { buildServices } from "../dist/services/index.js";
 import { buildAdapters } from "../dist/redownload/arr.js";
 import { arrTools, parseRef, stuckReason } from "../dist/ai/arrTools.js";
+import { LibraryIndex } from "../dist/ai/library.js";
 
 let arr;
 let seerr;
@@ -59,7 +60,27 @@ beforeEach(() => {
   };
 });
 
-function setup() {
+/** A Plex library for the tools to check (movies and shows as Plex lists them). */
+function plexWith({ movies = [], shows = [] } = {}) {
+  return new LibraryIndex(
+    {
+      sections: async () => [
+        { key: "1", title: "Movies", type: "movie" },
+        { key: "2", title: "TV Shows", type: "show" },
+      ],
+      libraryAll: async (k) => (k === "1" ? movies : shows),
+      search: async () => [],
+      children: async () => [
+        { index: 1, leafCount: 10 },
+        { index: 2, leafCount: 8 },
+      ],
+    },
+    { recheckMs: 0 },
+  );
+}
+const plexMovie = (title, year, tmdb, extra = {}) => ({ ratingKey: `m${tmdb}`, type: "movie", title, year, Guid: [{ id: `tmdb://${tmdb}` }], addedAt: Math.floor(Date.now() / 1000) - 3 * 86400, Media: [{ videoResolution: "1080" }], ...extra });
+
+function setup(library) {
   const cfg = fakeConfig({
     radarr: { url: `${arr.base}/radarr`, apiKey: "rk" },
     sonarr: { url: `${arr.base}/sonarr`, apiKey: "rk" },
@@ -67,7 +88,7 @@ function setup() {
   });
   const store = new Store(tmpDir());
   const a = buildAdapters(cfg);
-  const tools = arrTools({ seerr: buildServices(cfg).seerr, radarr: a.radarr.api, sonarr: a.sonarr.api, store, name: async (id) => `Name-${id}` });
+  const tools = arrTools({ seerr: buildServices(cfg).seerr, radarr: a.radarr.api, sonarr: a.sonarr.api, store, library, name: async (id) => `Name-${id}` });
   const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
   const member = { admin: false, convId: "c1", userId: "u1" };
   const admin = { admin: true, convId: "c2", userId: "admin1" };
@@ -218,4 +239,57 @@ test("downloads, upcoming and recent_activity give the big picture with refs", a
   arr.state.history.push({ id: 99, eventType: "downloadFailed", date: new Date(Date.now() - 3_600_000).toISOString(), sourceTitle: "Alien.Broken", movieId: 2, data: { message: "Download client error" } });
   const act = await env.run("recent_activity", { hours: 24, problems_only: true });
   assert.match(act, /• 1 hour ago · download failed · Alien \(1979\) · ref movie\/348 · Download client error/);
+});
+
+// ---- Plex itself is the answer to "do we have it?" ------------------------------------
+
+test("find_title checks Plex's own library: ✅ on Plex even when Seerr says otherwise, and the reverse", async () => {
+  S.search.push({ id: 111, mediaType: "movie", title: "Nobody Asked", releaseDate: "2001-01-01" });
+  const env = setup(plexWith({ movies: [plexMovie("Heat", 1995, 949), plexMovie("Heat", 1986, 9999), plexMovie("Nobody Asked", 2001, 111)] }));
+  const out = await env.run("find_title", { query: "heat" });
+  assert.match(out, /1\. Heat \(1995\) · movie · ref movie\/949 · ✅ on Plex \(Movies, 1080p, added 3 days ago\)/);
+  assert.match(out, /2\. Alien \(1979\) · movie · ref movie\/348 · not on Plex; requested, on its way/);
+  assert.match(out, /3\. The Show \(2020\) · show · ref show\/5000 · not on Plex \(Seerr thinks it's on Plex, but Plex's library doesn't have it\)/);
+  // On Plex but not among Seerr's results.
+  assert.match(out, /Also on Plex:\n• Heat \(1986\) · movie · ref movie\/9999 · ✅ on Plex/);
+  assert.match(out, /Plex statuses come from Plex's library itself: 3 movies and 0 shows in Movies, TV Shows/);
+  // Seerr never heard of it being on Plex: Plex says it is.
+  assert.match(await env.run("find_title", { query: "nobody asked" }), /Nobody Asked \(2001\) · movie · ref movie\/111 · ✅ on Plex/);
+});
+
+test("title_status takes 'on Plex' from Plex: no request offered for what's already there", async () => {
+  const env = setup(plexWith({ movies: [plexMovie("Nobody Asked", 2001, 111)], shows: [{ ratingKey: "s77", type: "show", title: "The Show", year: 2020, Guid: [{ id: "tvdb://77" }], childCount: 2, leafCount: 18 }] }));
+  const movie = await env.run("title_status", { ref: "movie/111" });
+  assert.match(movie, /Plex: ✅ on Plex \(Movies, 1080p, added 3 days ago\)/);
+  assert.match(movie, /Diagnosis: It's on Plex \(added outside Radarr\)\./);
+  assert.doesNotMatch(movie, /request_movie|Nobody has asked/);
+  // Seerr says available, Plex doesn't have it.
+  const heat = await env.run("title_status", { ref: "movie/949" });
+  assert.match(heat, /Plex: ❌ not in Plex's library \(checked by ID and title against 1 movies and 1 shows in Movies, TV Shows\)\. Seerr thinks it's on Plex/);
+  assert.match(heat, /library_search \{"query":"Heat"\}/);
+  assert.match(heat, /Diagnosis: It's downloaded; Plex should show it after its next library scan\./);
+  // A show found by its TVDB id, season by season.
+  const show = await env.run("title_status", { ref: "show/5000", season: 3 });
+  assert.match(show, /Plex: ✅ on Plex \(TV Shows, 2 seasons, 18 episodes\)/);
+  assert.match(show, /On Plex by season: S1 10 eps, S2 8 eps/);
+  assert.match(show, /Season 3: not on Plex\./);
+});
+
+test("library_search: forgiving matches, loose ones flagged, a clear 'not on Plex' only after checking", async () => {
+  const env = setup(plexWith({ movies: [plexMovie("Dune: Part Two", 2024, 693134), plexMovie("Dune", 2021, 438631)], shows: [] }));
+  const hit = await env.run("library_search", { query: "dune part 2" });
+  assert.match(hit, /^On Plex, matching "dune part 2":\n1\. Dune: Part Two \(2024\) · movie · ref movie\/693134 · ✅ on Plex/);
+  assert.match(hit, /Best match: Dune: Part Two \(2024\) is on Plex\. \(Checked 2 movies and 0 shows in Movies, TV Shows\.\)/);
+  const none = await env.run("library_search", { query: "breaking bad" });
+  assert.match(none, /^Not on Plex: nothing matches "breaking bad" \(checked 2 movies and 0 shows in Movies, TV Shows just now, plus Plex's own search\)\.\nNext: find_title \{"query":"breaking bad"\}/);
+  // A sequel we don't have is never "on Plex".
+  const loose = await env.run("library_search", { query: "dune part three" });
+  assert.match(loose, /No exact match for "dune part three" on Plex/);
+  assert.match(loose, /loose match: check it's the one they mean/);
+  assert.match(loose, /None of these is an exact match\. If none is what they meant, it isn't on Plex/);
+  assert.match(await env.run("library_search", { query: "dun" }), /Closest: Dune \(2021\), not an exact title match/);
+  const season = await env.run("library_search", { query: "dune season 2" });
+  assert.match(season, /For season 2: title_status \{"ref":"movie\/438631","season":2\}/);
+  // Without Plex, these tools aren't offered at all.
+  assert.ok(!setup().tools.some((t) => t.name === "library_search" || t.name === "recently_added"));
 });
