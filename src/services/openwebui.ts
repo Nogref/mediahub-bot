@@ -1,0 +1,210 @@
+/**
+ * Open WebUI client for the AI helper. Uses Open WebUI's own tool loop
+ * ("server-side tool calling"): each conversation is a saved chat in the API
+ * key's account, the completion call names the MCP servers to use (tool_ids),
+ * Open WebUI runs the model and its tools to the end, and the bot reads the
+ * finished answer back from the chat. Tested against Open WebUI 0.13.
+ *
+ *   POST /api/v1/chats/new                 first turn (user message + empty reply)
+ *   POST /api/chat/completions             chat_id + id + stream:true, no session_id → waits until done
+ *   GET  /api/v1/chats/:id                 the reply: content, output (tool calls), done
+ *   POST /api/v1/chats/:id/messages/:m/resolve   approve or reject a paused tool call
+ *
+ * Later turns pass parent_id and user_message; Open WebUI adds them to the
+ * chat itself and rebuilds the conversation (tool results included) from it.
+ */
+import { randomUUID } from "node:crypto";
+import type { AiConfig } from "../config.js";
+import { ApiError, request } from "../core/http.js";
+
+export interface ToolCall {
+  callId: string;
+  name: string;
+  /** Raw JSON arguments as the model wrote them. */
+  args: string;
+  status: string;
+  output?: string;
+}
+
+export interface TurnResult {
+  chatId: string;
+  /** The assistant message this turn wrote. */
+  messageId: string;
+  text: string;
+  done: boolean;
+  calls: ToolCall[];
+  /** A tool call waiting for someone to approve it (Open WebUI's Tool Permissions). */
+  pending?: ToolCall;
+  error?: string;
+}
+
+interface StoredMessage {
+  id?: string;
+  role?: string;
+  content?: string;
+  done?: boolean;
+  error?: unknown;
+  output?: Array<Record<string, unknown>>;
+}
+
+const TERMINAL = new Set(["completed", "failed", "rejected", "incomplete", "cancelled"]);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Tool calls (with their results) from a stored message's output list. */
+export function readCalls(output: StoredMessage["output"]): ToolCall[] {
+  const items = Array.isArray(output) ? output : [];
+  const results = new Map<string, string>();
+  for (const o of items) {
+    if (o.type !== "function_call_output") continue;
+    const parts = Array.isArray(o.output) ? (o.output as Array<{ text?: string }>) : [];
+    results.set(String(o.call_id), parts.map((p) => p.text ?? "").join(""));
+  }
+  return items
+    .filter((o) => o.type === "function_call")
+    .map((o) => {
+      const callId = String(o.call_id ?? o.id ?? "");
+      return { callId, name: String(o.name ?? ""), args: typeof o.arguments === "string" ? o.arguments : JSON.stringify(o.arguments ?? {}), status: String(o.status ?? ""), output: results.get(callId) };
+    });
+}
+
+function errorText(e: unknown): string | undefined {
+  if (!e) return undefined;
+  if (typeof e === "string") return e;
+  if (typeof e === "object" && "content" in (e as object)) return String((e as { content: unknown }).content);
+  return JSON.stringify(e).slice(0, 300);
+}
+
+export class OpenWebUIClient {
+  /** Shown on the status board and in errors. */
+  readonly name = "AI helper";
+
+  constructor(private readonly cfg: AiConfig) {}
+
+  private call<T>(path: string, opts: Parameters<typeof request>[2] = {}) {
+    return request<T>(this.name, `${this.cfg.url}${path}`, { ...opts, headers: { Authorization: `Bearer ${this.cfg.apiKey}`, ...opts.headers } });
+  }
+
+  async health(): Promise<void> {
+    await request(this.name, `${this.cfg.url}/health`, { timeoutMs: 5000, as: "none" });
+  }
+
+  async version(): Promise<string | undefined> {
+    return (await this.call<{ version?: string }>("/api/version", { timeoutMs: 5000 })).version;
+  }
+
+  /** Model IDs this API key can use. */
+  async models(): Promise<string[]> {
+    const r = await this.call<{ data?: Array<{ id: string }> }>("/api/models", { timeoutMs: 15_000 });
+    return (r.data ?? []).map((m) => m.id);
+  }
+
+  /**
+   * One turn: sends `text` and waits for Open WebUI to finish the reply
+   * (tools included). Starts a new chat when `chatId` is undefined.
+   */
+  async turn(opts: { chatId?: string; parentId?: string; title: string; system: string; text: string; toolIds: string[]; timeoutMs: number }): Promise<TurnResult> {
+    const model = this.cfg.model;
+    const userId = randomUUID();
+    const messageId = randomUUID();
+    const now = Math.floor(Date.now() / 1000);
+    const userMessage = { id: userId, role: "user", content: opts.text, parentId: opts.parentId ?? null, childrenIds: [messageId], timestamp: now, models: [model] };
+    let chatId = opts.chatId;
+    if (!chatId) {
+      const created = await this.call<{ id: string }>("/api/v1/chats/new", {
+        method: "POST",
+        body: {
+          chat: {
+            title: opts.title,
+            models: [model],
+            // Kept with the chat so a reply that resumes after an approval still has the bot's instructions.
+            params: { system: opts.system },
+            history: {
+              currentId: messageId,
+              messages: {
+                [userId]: { ...userMessage, parentId: null },
+                [messageId]: { id: messageId, role: "assistant", content: "", parentId: userId, childrenIds: [], model, modelName: model, modelIdx: 0, done: false, timestamp: now },
+              },
+            },
+            messages: [{ role: "user", content: opts.text }],
+            tags: [],
+            timestamp: Date.now(),
+          },
+        },
+      });
+      chatId = created.id;
+      // Open WebUI names new chats after the first message; put the member's name back.
+      await this.setTitle(chatId, opts.title).catch(() => undefined);
+    }
+    const deadline = Date.now() + opts.timeoutMs;
+    try {
+      await this.call(`/api/chat/completions`, {
+        method: "POST",
+        timeoutMs: opts.timeoutMs,
+        as: "text",
+        body: {
+          model,
+          // Saved chats only take the system prompt from here; Open WebUI rebuilds the rest from the chat.
+          messages: [
+            { role: "system", content: opts.system },
+            { role: "user", content: opts.text },
+          ],
+          stream: true,
+          chat_id: chatId,
+          id: messageId,
+          ...(opts.parentId ? { parent_id: opts.parentId } : {}),
+          user_message: userMessage,
+          tool_ids: opts.toolIds,
+          // No title_generation key at all: even "false" makes Open WebUI rename the chat after the first message.
+          background_tasks: { tags_generation: false, follow_up_generation: false },
+        },
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.kind === "timeout") await this.stop(chatId);
+      throw err;
+    }
+    return this.waitFor(chatId, messageId, deadline);
+  }
+
+  /** Approves or rejects a paused tool call, then waits for the reply to finish. */
+  async resolve(chatId: string, messageId: string, callId: string, approve: boolean, timeoutMs: number): Promise<TurnResult> {
+    const deadline = Date.now() + timeoutMs;
+    await this.call(`/api/v1/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/resolve`, {
+      method: "POST",
+      timeoutMs,
+      body: { call_id: callId, action: approve ? "approve" : "reject" },
+    });
+    return this.waitFor(chatId, messageId, deadline);
+  }
+
+  async message(chatId: string, messageId: string): Promise<TurnResult> {
+    const chat = await this.call<{ chat?: { history?: { messages?: Record<string, StoredMessage> } } }>(`/api/v1/chats/${encodeURIComponent(chatId)}`, { timeoutMs: 15_000 });
+    const m = chat.chat?.history?.messages?.[messageId];
+    if (!m) return { chatId, messageId, text: "", done: false, calls: [] };
+    const calls = readCalls(m.output);
+    const resolved = new Set(calls.filter((c) => c.output !== undefined).map((c) => c.callId));
+    const pending = calls.find((c) => !resolved.has(c.callId) && !TERMINAL.has(c.status) && (c.status === "pending" || c.status === "requires_approval"));
+    return { chatId, messageId, text: m.content ?? "", done: m.done === true, calls, pending, error: errorText(m.error) };
+  }
+
+  /** Polls until the reply is finished, waiting for approval, or out of time. */
+  private async waitFor(chatId: string, messageId: string, deadline: number): Promise<TurnResult> {
+    for (;;) {
+      const r = await this.message(chatId, messageId);
+      if (r.done || r.pending || r.error) return r;
+      if (Date.now() >= deadline) {
+        await this.stop(chatId);
+        throw new ApiError(this.name, "timeout", `${this.name} took too long to answer`);
+      }
+      await sleep(1500);
+    }
+  }
+
+  async setTitle(chatId: string, title: string): Promise<void> {
+    await this.call(`/api/v1/chats/${encodeURIComponent(chatId)}`, { method: "POST", body: { chat: { title } }, timeoutMs: 10_000 });
+  }
+
+  /** Stops a reply that's still running (after a timeout). */
+  async stop(chatId: string): Promise<void> {
+    await this.call(`/api/tasks/chat/${encodeURIComponent(chatId)}/stop`, { method: "POST", timeoutMs: 10_000 }).catch(() => undefined);
+  }
+}

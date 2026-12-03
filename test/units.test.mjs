@@ -181,7 +181,7 @@ test("setup: GUILD_ID resolution and registration hints", async () => {
   assert.equal(resolveGuild("999", [home, { id: "222", name: "Other" }]).kind, "ambiguous");
   assert.match(registrationHint(50001, "42"), /applications\.commands.*client_id=42/);
   assert.match(registrationHint(10004, "42"), /Copy Server ID/);
-  assert.match(inviteUrl("42"), /scope=bot%20applications\.commands&permissions=268561408$/);
+  assert.match(inviteUrl("42"), /scope=bot%20applications\.commands&permissions=343865945088$/);
 });
 
 test("welcome post: links fill in (with buttons), and lines for links that aren't set are left out", async () => {

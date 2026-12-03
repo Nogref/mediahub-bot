@@ -36,6 +36,7 @@ export const nudgeDelay = { ms: 5000 };
 
 export const requestTracker: ModuleFactory = (ctx) => {
   const { cfg, services, store, client, bus, notifier } = ctx;
+  const aiFixes = Boolean(cfg.ai?.stallFixes);
   if (!services.seerr && !services.lidarr && !services.aurral) return null;
 
   const adapters = buildAdapters(cfg);
@@ -47,8 +48,16 @@ export const requestTracker: ModuleFactory = (ctx) => {
     cfg,
     progress: { services, radarr: adapters.radarr?.api, sonarr: adapters.sonarr?.api },
     fallbackChannel: () => dmFallbackChannel(store, cfg.channels.notify),
+    // Looked up when a request gets stuck, so it doesn't matter that the AI helper starts after this.
+    fixer: aiFixes ? (r, t) => ctx.hooks?.stallFixer?.(r, t) ?? Promise.resolve(undefined) : undefined,
   });
   const timers: NodeJS.Timeout[] = [];
+
+  // The AI helper made a Seerr request for someone: same tracker as /request.
+  bus.on("ai-request-made", (e: { request: SeerrRequest; discordUserId: string }) => {
+    void trackAiRequest(e.request, e.discordUserId).catch((err) => log.warn(`requests: couldn't start a tracker for the AI's request #${e.request.id}: ${(err as Error).message}`));
+  });
+  bus.on("ai-fixed", (e: { requestId: number; summary: string }) => void engine.aiFixed(e.requestId, e.summary).catch(() => undefined));
 
   bus.on("request-created", (e: RequestCreated) => {
     if (e.madeSeerrRequest) store.kvSet(MADE_KEY, [...(store.kvGet<number[]>(MADE_KEY) ?? []), e.madeSeerrRequest].slice(-1000));
@@ -98,6 +107,28 @@ export const requestTracker: ModuleFactory = (ctx) => {
     store.kvSet(SEEN_KEY, { lastId });
   }
 
+  async function trackAiRequest(req: SeerrRequest, discordUserId: string) {
+    const made = store.kvGet<number[]>(MADE_KEY) ?? [];
+    if (made.includes(req.id)) return;
+    store.kvSet(MADE_KEY, [...made, req.id].slice(-1000));
+    const type = req.type ?? req.media?.mediaType;
+    const tmdbId = req.media?.tmdbId;
+    if (!type || !tmdbId) return;
+    const d = await services.seerr!.details(type, tmdbId);
+    const id = store.addRequest({
+      discordUserId,
+      kind: type === "movie" ? "movie" : "tv",
+      target: "seerr",
+      title: d.title ?? d.name ?? "Untitled",
+      year: yearOf(d.releaseDate ?? d.firstAirDate),
+      tmdbId,
+      tvdbId: d.externalIds?.tvdbId ?? req.media?.tvdbId,
+      seerrRequestId: req.id,
+      posterUrl: posterUrl(d.posterPath),
+    });
+    await engine.track(id, { intro: "📬 You asked me for this, so here's a live tracker. I'll keep it updated until it's ready." });
+  }
+
   async function trackSeerrRequest(req: SeerrRequest, createdAt: number) {
     const seerr = services.seerr!;
     // Made with /request: the bot made it as its own Seerr user unless SEERR_ATTRIBUTE_USERS is on.
@@ -140,12 +171,13 @@ export const requestTracker: ModuleFactory = (ctx) => {
     await i.editReply({ ...trackerPayload(r, t), content: RQ_FINAL.includes(t.state) ? "" : i.message.content }).catch(() => undefined);
   }
 
-  const mod: BotModule & { engine: RequestEngine; tstore: RequestTrackerStore; backfillPending: () => Promise<void>; pollSeerr: () => Promise<void> } = {
+  const mod: BotModule & { engine: RequestEngine; tstore: RequestTrackerStore; backfillPending: () => Promise<void>; pollSeerr: () => Promise<void>; trackAiRequest: typeof trackAiRequest } = {
     // exposed for tests
     engine,
     tstore,
     backfillPending,
     pollSeerr,
+    trackAiRequest,
     name: "request-tracker",
     components: { rqt: onTracker },
     start: () => {

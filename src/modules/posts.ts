@@ -8,8 +8,9 @@
  *
  * Text is plain Discord markdown, split into a title and up to four sections.
  * Tokens: {server} (server name), {requests} (requests website), {music} or {aurral}
- * (music website), {relay} (Plezy relay). A line with {requests} or {music} is left
- * out while that link isn't set (/setup links).
+ * (music website), {relay} (Plezy relay), {ask} (the /ask command). A line with
+ * {requests} or {music} is left out while that link isn't set (/setup links), and a
+ * line with {ask} while the AI helper is off.
  */
 import {
   ActionRowBuilder,
@@ -49,6 +50,7 @@ export const DEFAULT_POSTS: Record<PostName, PostContent> = {
     sections: [
       "This is our private media server: movies, TV and music for a small group of friends, running on our own hardware. This Discord is how you use it.\n\n" +
         "**New here?** Ask an admin (or anyone with the Inviter role) for a Plex invite. The bot DMs you a link that walks you through joining.\n\n" +
+        "🤖 **Not sure how to do something?** Just ask me in plain words: use {ask}, DM me, or @mention me for a private chat.\n\n" +
         "🎬 **Request on the web:** {requests} (sign in with your Plex account)\n" +
         "🎵 **Music:** {music}",
       "**🎬 Getting something added**\n" +
@@ -100,20 +102,23 @@ export interface PostVars {
   requests?: string;
   aurral?: string;
   relay?: string;
+  /** The AI helper is on. */
+  ai?: boolean;
 }
 
-/** Fills in {server}, {requests}, {music}/{aurral} and {relay}; drops lines whose link isn't set. */
+/** Fills in {server}, {requests}, {music}/{aurral}, {relay} and {ask}; drops lines for what isn't set up. */
 export function renderTokens(text: string, vars: PostVars): string {
   return text
     .split("\n")
-    .filter((line) => !(line.includes("{requests}") && !vars.requests) && !(line.includes("{music}") && !vars.aurral))
+    .filter((line) => !(line.includes("{requests}") && !vars.requests) && !(line.includes("{music}") && !vars.aurral) && !(line.includes("{ask}") && !vars.ai))
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .replaceAll("{server}", vars.server)
     .replaceAll("{requests}", vars.requests ?? "")
     .replaceAll("{music}", vars.aurral ?? "")
     .replaceAll("{aurral}", vars.aurral ?? "ask an admin for the address")
-    .replaceAll("{relay}", vars.relay ? `\`${vars.relay}\`` : "the default (leave it as it is)");
+    .replaceAll("{relay}", vars.relay ? `\`${vars.relay}\`` : "the default (leave it as it is)")
+    .replaceAll("{ask}", "`/ask`");
 }
 
 /** Total characters Discord counts toward the 6000-per-message embed limit. */
@@ -160,6 +165,7 @@ export const posts: ModuleFactory = (ctx: AppContext) => {
     requests: cfg.links.requests,
     aurral: cfg.links.aurral,
     relay: cfg.links.plezyRelay,
+    ai: Boolean(cfg.ai),
   });
   const payload = (name: PostName, c = content(name)) => renderPost(name, c, vars());
 

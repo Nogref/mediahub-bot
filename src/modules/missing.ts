@@ -34,6 +34,7 @@ import { confirmedPlex } from "../redownload/gate.js";
 import { loadSettings } from "../redownload/policy.js";
 import { RedownloadStore } from "../redownload/store.js";
 import { plexTvFor } from "../services/plextv.js";
+import { askHelperRow } from "../ai/pointer.js";
 
 type Json = Record<string, any>;
 
@@ -175,7 +176,10 @@ export const missing: ModuleFactory = (ctx) => {
         return void (await i.editReply(
           hits.length
             ? `More than one title matches **${truncate(pick, 60)}**. Pick one from the suggestions as you type.`
-            : `I couldn't find **${truncate(pick, 60)}** in the library. If it's not on Plex at all, ask for it with \`/request\`.`,
+            : {
+                content: `I couldn't find **${truncate(pick, 60)}** in the library. If it's not on Plex at all, ask for it with \`/request\`.`,
+                components: askHelperRow(cfg, `I'm missing episodes (or a movie) of "${pick}", but /missing couldn't find it in the library. Can you help?`),
+              },
         ));
       }
       value = hits[0].value;

@@ -17,6 +17,7 @@ import {
 import { Colors, truncate, yearOf } from "../core/discord.js";
 import type { ModuleFactory } from "../core/module.js";
 import { MediaStatus, posterUrl, type SeerrMediaInfo, type SeerrMediaType, type SeerrSearchResult } from "../services/seerr.js";
+import { askHelperRow } from "../ai/pointer.js";
 
 const MAX_RESULTS = 5;
 const PARENT = { parent: "request", parentDescription: "Ask for a movie, TV show or album" } as const;
@@ -47,7 +48,7 @@ export function seerrStatus(mi: SeerrMediaInfo | undefined): StatusInfo {
 const titleOf = (r: { title?: string; name?: string }) => r.title ?? r.name ?? "Untitled";
 const yearFor = (r: { releaseDate?: string; firstAirDate?: string }) => yearOf(r.releaseDate ?? r.firstAirDate);
 
-export const mediaRequests: ModuleFactory = ({ services, store, bus }) => {
+export const mediaRequests: ModuleFactory = ({ services, store, bus, cfg }) => {
   const seerr = services.seerr;
   if (!seerr) return null;
 
@@ -58,7 +59,10 @@ export const mediaRequests: ModuleFactory = ({ services, store, bus }) => {
     const results = (await seerr!.search(query)).filter((r): r is SeerrSearchResult & { mediaType: SeerrMediaType } => r.mediaType === type).slice(0, MAX_RESULTS);
     const noun = type === "movie" ? "movies" : "series";
     if (!results.length) {
-      await i.editReply(`🔍 No ${noun} found for **${truncate(query, 80)}**. Try a different spelling or add the year.`);
+      await i.editReply({
+        content: `🔍 No ${noun} found for **${truncate(query, 80)}**. Try a different spelling or add the year.`,
+        components: askHelperRow(cfg, `I searched for the ${noun} "${query}" with /request and nothing came up. Can you help me find it?`),
+      });
       return;
     }
 

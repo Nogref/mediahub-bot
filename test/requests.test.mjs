@@ -63,7 +63,7 @@ beforeEach(() => {
   Object.assign(S, { requests: {}, list: [], users: { 1: [], 2: ["u5"] }, media: {} });
 });
 
-function setup(overrides = {}) {
+function setup(overrides = {}, hooks = {}) {
   const cfg = fakeConfig({
     radarr: { url: `${arr.base}/radarr`, apiKey: "rk" },
     sonarr: { url: `${arr.base}/sonarr`, apiKey: "rk" },
@@ -77,7 +77,7 @@ function setup(overrides = {}) {
   const roles = new RoleDirectory(store, cfg);
   const access = new Access(cfg);
   const notifier = new Notifier(client, store, cfg, roles);
-  const ctx = { cfg, store, client, services, notifier, roles, access, bus: new EventEmitter() };
+  const ctx = { cfg, store, client, services, notifier, roles, access, bus: new EventEmitter(), hooks };
   const modules = moduleFactories.map((f) => f(ctx)).filter(Boolean);
   const registry = new Registry(modules, cfg, access);
   const mod = modules.find((m) => m.name === "request-tracker");
@@ -326,3 +326,89 @@ test("a webhook for a tracked title checks it straight away", async () => {
   assert.match(texts(env.client)[0], /Alien \(1979\)\*\* is on Plex now/);
   env.notifier.stop();
 });
+
+// ---- the AI helper ---------------------------------------------------------
+
+const AI = { ai: { stallFixes: true } };
+const settle = () => new Promise((r) => setTimeout(r, 300));
+
+test("AI: a Seerr request the AI made for someone gets them the usual tracker (once)", async () => {
+  const env = setup();
+  S.media[438631] = { title: "Dune", releaseDate: "2021-10-22", posterPath: "/d.jpg" };
+  const req = { id: 501, status: 2, type: "movie", createdAt: new Date().toISOString(), media: { tmdbId: 438631, status: 3 }, requestedBy: { id: 1 } };
+  S.requests[501] = req;
+  env.bus.emit("ai-request-made", { request: req, discordUserId: "u7" });
+  await settle();
+  const c = card(env.client, "u7");
+  assert.match(c.title, /Dune \(2021\)/);
+  assert.match(c.content, /You asked me for this, so here's a live tracker/);
+  env.bus.emit("ai-request-made", { request: req, discordUserId: "u7" });
+  await settle();
+  assert.equal(env.store.pendingRequests().filter((r) => r.seerrRequestId === 501).length, 1, "not tracked twice");
+  // The Seerr-website check won't pick it up again for someone else.
+  S.list = [{ ...req, createdAt: new Date(Date.now() - 10 * 60_000).toISOString(), requestedBy: { id: 2 } }];
+  await env.mod.pollSeerr();
+  assert.equal(env.store.pendingRequests().filter((r) => r.seerrRequestId === 501).length, 1);
+});
+
+test("AI: a stuck request goes to the AI first; when it fixes it, the member hears and the admins don't", async () => {
+  const seen = [];
+  const env = setup(AI, { stallFixer: async (r, t) => (seen.push({ title: r.title, state: t.state }), { fixed: true, summary: "I started a fresh search and it found a new copy" }) });
+  const id = movie(env.store);
+  await env.engine.track(id);
+  age(env, id, 25 * HOUR);
+  await env.engine.tick(id);
+  await settle();
+  assert.deepEqual(seen, [{ title: "Alien", state: "stalled" }]);
+  assert.deepEqual(texts(env.client), ["🔧 **Alien (1979)** was stuck, so I took a look: I started a fresh search and it found a new copy. I'll keep watching."]);
+  assert.equal(logPosts(env.client).length, 0, "admins aren't bothered");
+  const t = env.tstore.get(id);
+  assert.equal(t.stalledAt, undefined);
+  assert.equal(t.state, "searching");
+  assert.equal(t.aiFix.fixed, true);
+
+  // Still stuck a day later: no second AI go, the admins hear, with the AI's note.
+  age(env, id, 25 * HOUR);
+  await env.engine.tick(id);
+  await settle();
+  assert.equal(seen.length, 1);
+  assert.match(logPosts(env.client)[0], /<@u1> asked for \*\*Alien \(1979\)\*\*[\s\S]*🤖 The AI helper tried a fix earlier: I started a fresh search/);
+  assert.match(texts(env.client).at(-1), /Still no luck with \*\*Alien \(1979\)\*\*/);
+});
+
+test("AI: when it can't fix it, the admins hear straight away with what it found", async () => {
+  const env = setup(AI, { stallFixer: async () => ({ fixed: false, summary: "No releases exist on any indexer yet." }) });
+  const id = movie(env.store);
+  await env.engine.track(id);
+  age(env, id, 25 * HOUR);
+  await env.engine.tick(id);
+  await settle();
+  assert.match(logPosts(env.client)[0], /🤖 The AI helper had a look: No releases exist on any indexer yet\./);
+  assert.match(texts(env.client)[0], /Still no luck/);
+  assert.doesNotMatch(texts(env.client)[0], JARGON);
+});
+
+test("AI: if the AI isn't available, a stuck request is reported as before", async () => {
+  const env = setup(AI, {});
+  const id = movie(env.store);
+  await env.engine.track(id);
+  age(env, id, 25 * HOUR);
+  await env.engine.tick(id);
+  await settle();
+  assert.equal(logPosts(env.client).length, 1);
+  assert.doesNotMatch(logPosts(env.client)[0], /AI helper/);
+});
+
+test("AI: an admin approving the AI's fix later tells the member", async () => {
+  const env = setup(AI, { stallFixer: async () => ({ fixed: false, waiting: true, summary: "it wants to delete a download and is waiting for an admin's OK" }) });
+  const id = movie(env.store);
+  await env.engine.track(id);
+  age(env, id, 25 * HOUR);
+  await env.engine.tick(id);
+  await settle();
+  env.bus.emit("ai-fixed", { requestId: id, summary: "we removed a broken download and grabbed a new copy" });
+  await settle();
+  assert.match(texts(env.client).at(-1), /🔧 \*\*Alien \(1979\)\*\* was stuck, so we took a look: we removed a broken download and grabbed a new copy\./);
+  assert.equal(env.tstore.get(id).stalledAt, undefined);
+});
+

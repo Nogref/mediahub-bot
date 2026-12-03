@@ -65,10 +65,27 @@ export interface Config {
     maxAttempts: number;
     attemptTimeoutHours: number;
   };
+  /** AI helper through Open WebUI (/ask, DMs, @mentions). Off unless OPENWEBUI_URL, _API_KEY and _MODEL are set. */
+  ai?: AiConfig;
   /** plex.tv base URL (only overridden in tests). */
   plexTvUrl: string;
   /** Present in the requested env contract; no feature reads it yet (see README). */
   promoteSecret?: string;
+}
+
+export interface AiConfig extends KeyedServiceConfig {
+  model: string;
+  /** Open WebUI tool IDs (e.g. server:mcp:radarr-safe) for members, admins, and automatic stall fixes. */
+  memberTools: string[];
+  adminTools: string[];
+  fixTools: string[];
+  timeoutSeconds: number;
+  maxParallel: number;
+  idleMinutes: number;
+  hourlyLimit: number;
+  stallFixes: boolean;
+  /** Extra instructions added to the bot's own (e.g. house rules). */
+  instructions?: string;
 }
 
 function env(name: string): string | undefined {
@@ -202,6 +219,30 @@ export function loadConfig(): Config {
     .map(Number)
     .filter((n) => Number.isInteger(n) && n > 0);
 
+  const aiBase = keyed("OPENWEBUI");
+  const aiModel = env("OPENWEBUI_MODEL");
+  if (aiBase && !aiModel) log.warn("config: the AI helper needs OPENWEBUI_MODEL (the model's ID in Open WebUI); AI helper disabled.");
+  /** "radarr-safe" and "server:mcp:radarr-safe" both work. */
+  const toolIds = (name: string) => list(name).map((t) => (t.includes(":") ? t : `server:mcp:${t}`));
+  const memberTools = toolIds("AI_MEMBER_TOOL_IDS");
+  const adminTools = toolIds("AI_ADMIN_TOOL_IDS");
+  const ai: AiConfig | undefined =
+    aiBase && aiModel
+      ? {
+          ...aiBase,
+          model: aiModel,
+          memberTools,
+          adminTools: adminTools.length ? adminTools : memberTools,
+          fixTools: list("AI_FIX_TOOL_IDS").length ? toolIds("AI_FIX_TOOL_IDS") : memberTools,
+          timeoutSeconds: num("AI_TIMEOUT_SECONDS", 300, 30),
+          maxParallel: num("AI_MAX_PARALLEL", 2, 1),
+          idleMinutes: num("AI_IDLE_MINUTES", 30, 5),
+          hourlyLimit: num("AI_HOURLY_LIMIT", 30, 0),
+          stallFixes: bool("AI_STALL_FIXES", true),
+          instructions: env("AI_INSTRUCTIONS"),
+        }
+      : undefined;
+
   const cfg: Config = {
     discordToken: discordToken!,
     guildId: guildId!,
@@ -282,6 +323,7 @@ export function loadConfig(): Config {
       maxAttempts: num("REDOWNLOAD_MAX_ATTEMPTS", 3, 1),
       attemptTimeoutHours: num("REDOWNLOAD_ATTEMPT_TIMEOUT_HOURS", 24, 1),
     },
+    ai,
     plexTvUrl: url("PLEX_TV_URL") ?? "https://plex.tv",
     promoteSecret: env("PROMOTE_SECRET"),
   };

@@ -1,6 +1,6 @@
 # MediaHub bot
 
-A self-hosted Discord bot for a Plex + Seerr + Radarr/Sonarr + Tautulli + Lidarr/Aurral + Wizarr stack. Friends request movies, shows and albums from Discord, get a live tracker in their DMs that shows how each request is going (and a message when it's ready), report broken files or replace them themselves, and pick what pings them. Admins get a live status board, and admins and trusted "Inviters" hand out Wizarr invites.
+A self-hosted Discord bot for a Plex + Seerr + Radarr/Sonarr + Tautulli + Lidarr/Aurral + Wizarr stack. Friends request movies, shows and albums from Discord, get a live tracker in their DMs that shows how each request is going (and a message when it's ready), report broken files or replace them themselves, and pick what pings them. Admins get a live status board, and admins and trusted "Inviters" hand out Wizarr invites. Optionally, an [AI helper](#ai-helper-open-webui) answers plain-language questions ("can you add Dune?", "why isn't my show here yet?") through your own Open WebUI model.
 
 Two rules shape the design:
 
@@ -15,6 +15,7 @@ Two rules shape the design:
 | `/request series <query>` | everyone | Same for TV (all seasons; Sonarr takes over) |
 | `/request album <query>` | everyone | Search Lidarr, then add the artist if needed, monitor the album and start a search. Falls back to Aurral |
 | `/requests` | everyone | Your requests: the live tracker for each one on its way, and what landed recently |
+| `/ask <question>` | everyone | Ask the [AI helper](#ai-helper-open-webui) in plain words (only you see the answer). Members can also DM the bot, or @mention it in a channel for a private thread. Only when the AI helper is set up |
 | `/report <title> <problem> <details>` | everyone | Files a Seerr issue (video, audio, subtitles…) and DMs you when it's marked fixed |
 | `/aurral [username]` | everyone | Your own Aurral music account: creates it and DMs you the login (works in Subsonic apps too), or shows your login if you have one |
 | `/redownload start <title> <problem> [details] [season] [episode]` | everyone | Replace a broken movie, episode, whole season or album with a fresh copy. Shows the replacement first; you can pick a different copy |
@@ -52,11 +53,11 @@ Search results and replies are ephemeral, so only the person who asked sees them
 
 1. Go to <https://discord.com/developers/applications> → **New Application**, and give it a name.
 2. **Bot** tab → **Reset Token** → copy it into `DISCORD_TOKEN`.
-   Leave all three **Privileged Gateway Intents** (Presence, Server Members, Message Content) **off**. The bot uses slash commands only. It connects with the `Guilds` and `GuildMessages` intents (the second only so commands-only channels can remove messages; without Message Content it can't read them).
-3. **Installation** or **OAuth2 → URL Generator**: choose the scopes **`bot`** and **`applications.commands`**, and these bot permissions: *View Channels, Send Messages, Embed Links, Attach Files, Read Message History, Manage Roles* (for the ping roles), *Manage Messages* (for commands-only channels). Or use this URL with your Application ID (from **General Information**):
+   Leave the **Privileged Gateway Intents** (Presence, Server Members, Message Content) **off**. The bot uses slash commands. It connects with the `Guilds` and `GuildMessages` intents (so commands-only channels can remove messages, and the AI helper can answer @mentions), plus `DirectMessages` when the AI helper is on. The one exception: with the [AI helper](#ai-helper-open-webui), turn **Message Content Intent** on if you want members to chat in its private threads without @mentioning the bot each time. The bot checks this setting at startup and only asks for it when it's on.
+3. **Installation** or **OAuth2 → URL Generator**: choose the scopes **`bot`** and **`applications.commands`**, and these bot permissions: *View Channels, Send Messages, Embed Links, Attach Files, Read Message History, Manage Roles* (for the ping roles), *Manage Messages* (for commands-only channels, and for moving @mentions into the AI helper's private threads), *Create Private Threads* and *Send Messages in Threads* (the AI helper). Or use this URL with your Application ID (from **General Information**):
 
    ```
-   https://discord.com/oauth2/authorize?client_id=YOUR_APPLICATION_ID&scope=bot%20applications.commands&permissions=268561408
+   https://discord.com/oauth2/authorize?client_id=YOUR_APPLICATION_ID&scope=bot%20applications.commands&permissions=343865945088
    ```
 
    If the bot is already in your server, opening the new URL updates its permissions.
@@ -242,7 +243,7 @@ Nothing about a request is posted publicly. Whoever asked gets a **live tracker 
 - **Not out yet** (a movie that isn't out to watch at home, a season that hasn't started): the card shows the expected date and the bot checks every few hours.
 - **Waiting for approval** (requests made on the Seerr website when Seerr needs approval): the card says so. Declined requests end with a DM.
 - When it's ready, the card turns green and they get a **short new DM** so their phone buzzes. The cards never mention Radarr, Sonarr, Seerr, Lidarr or Aurral.
-- **Stalled:** if nothing has happened for 24 hours after it's out (no copy found, or a download stuck), the member gets a DM saying the admins know, and the admin log (`/setup channels redownload_log:#…`, or the admin channel) gets a note with what's missing and which app to check. The bot keeps watching.
+- **Stalled:** if nothing has happened for 24 hours after it's out (no copy found, or a download stuck), the member gets a DM saying the admins know, and the admin log (`/setup channels redownload_log:#…`, or the admin channel) gets a note with what's missing and which app to check. The bot keeps watching. With the [AI helper](#ai-helper-open-webui) on, the AI gets one go at fixing it first. If it works, only the member hears ("it was stuck, so I took a look: …"). If it doesn't, or it's still stuck a day later, the admins get the usual note plus what the AI found.
 - After `REQUEST_TRACK_DAYS` (30) it stops watching and tells both sides. For things that weren't out yet, the 30 days start on release day.
 - **DMs closed:** the reply where they made the request keeps updating for 15 minutes, and `/requests` shows the same cards anytime. If announcements are on, the "it's ready" message falls back to an @ in the announcements channel.
 
@@ -250,9 +251,51 @@ Where trackers come from:
 
 - **`/request`** in Discord, including titles someone else already asked for.
 - **The Seerr website or app:** every `REQUEST_RECONCILE_MINUTES` (10) the bot looks for new Seerr requests and sends a tracker to whoever made them, as long as they've added their Discord user ID in Seerr → Profile → Settings → Notifications. On the first check it also picks up their requests from the last 30 days that haven't arrived yet. `0` turns this off.
+- **The AI helper:** when it makes a Seerr request for someone, they get the same tracker.
 - **Requests from before this update** that hadn't arrived yet get a tracker once, shortly after the bot starts.
 
 With `RADARR_*` and `SONARR_*` set, trackers show exact per-episode counts and download progress. Without them, they fall back to Seerr's view (per-season status and Seerr's download progress). Webhooks (Seerr, Tautulli, Radarr, Sonarr, Lidarr, Aurral) make a tracker check straight away instead of on its next pass.
+
+## AI helper (Open WebUI)
+
+For members who don't know (or don't want) the commands: they ask in plain words and your Open WebUI model answers, using its MCP tools for Seerr, Radarr, Sonarr and Plex. Every command keeps working exactly as before.
+
+**Where members talk to it**
+
+- **`/ask question:…`**: a private answer only they see. Another `/ask` within 30 minutes carries on the same conversation.
+- **DM the bot.**
+- **@mention it in a channel.** The bot moves the question into a **private thread** that only that member and the admins can see (it deletes the original message and quotes it in the thread), and answers there. Follow-ups in the thread continue the conversation.
+- Commands that come up empty (`/request` finds nothing, `/redownload`, `/missing` or `/report` can't find the title) offer an **Ask the helper** button. The welcome post, `/help` and the commands-only "your message was removed" DM all mention it.
+
+A conversation is forgotten after `AI_IDLE_MINUTES` (30) of quiet, and its thread is archived (the member and admins can still find it). Members are limited to `AI_HOURLY_LIMIT` (30) messages an hour; admins aren't.
+
+**What it does.** Requests go through Seerr, and the member gets the usual [DM tracker](#request-trackers-how-members-hear-about-their-requests). For "why isn't it here yet?", it looks in Seerr and then Radarr/Sonarr (queue, history, search) and fixes what it can. When a tracker is stuck for a day, the AI gets one go at fixing it before the admins hear about it (`AI_STALL_FIXES`). It doesn't use app names with members, and it knows the bot's commands so it can point to them. Admins get a version that can name the apps and do admin jobs.
+
+**Asking first.** The model is told to ask before anything big (replacing or deleting files, re-downloading something that's on Plex), and its yes/no questions get **Yes / No** buttons. For a guarantee that doesn't depend on the model, turn on Open WebUI's **Tool Permissions** (below): Open WebUI then pauses risky tool calls, and the bot shows **Go ahead / Don't** buttons. Only the person who asked, or an admin, can press them. Sending a new message instead counts as *Don't*.
+
+**When it's down.** If Open WebUI can't be reached or takes longer than `AI_TIMEOUT_SECONDS` (300), members get a short note plus the command that most likely does what they asked. It's also on the status board as "AI helper".
+
+### Setting it up
+
+1. **Open WebUI 0.13 or newer.** In Admin Settings, allow API keys, then create one under Settings → Account → API Keys. The AI works as that account, and each conversation is saved there as a chat titled `Discord · <name> · …`, so admins can read them in Open WebUI.
+2. **Safe tools for members.** In Admin Settings → Integrations, add each MCP server a **second time** with a new ID (e.g. `radarr-safe`) and a **Function Name Filter List** holding only the tools members should have: looking things up, searching, requesting, and retrying downloads. Leave anything that deletes or changes settings off that list. Members get these copies; admins get the full ones.
+3. **Ask-first switch (recommended).** In Admin Settings, turn on **Tool Permissions** and its **Auto** mode. Open WebUI then pauses calls that look destructive or hard to undo, and the bot asks the person to confirm.
+4. **Bot settings:**
+
+   | Variable | What |
+   |---|---|
+   | `OPENWEBUI_URL` | Open WebUI's address as the bot reaches it, e.g. `http://open-webui:8080` |
+   | `OPENWEBUI_API_KEY` | The API key from step 1 |
+   | `OPENWEBUI_MODEL` | The model's ID (Workspace → Models), e.g. `gpt-oss:120b` |
+   | `AI_MEMBER_TOOL_IDS` | The safe copies' IDs, comma-separated, e.g. `radarr-safe,sonarr-safe,seerr-safe` |
+   | `AI_ADMIN_TOOL_IDS` | The full servers' IDs, e.g. `radarr,sonarr,seerr,plex` (defaults to the member list) |
+   | `AI_FIX_TOOL_IDS` | Tools for automatic stuck-request fixes (defaults to the member list) |
+   | `AI_STALL_FIXES` · `AI_IDLE_MINUTES` · `AI_HOURLY_LIMIT` · `AI_MAX_PARALLEL` · `AI_TIMEOUT_SECONDS` | See `.env.example` |
+   | `AI_INSTRUCTIONS` | Optional house rules added to the bot's instructions |
+
+5. **Discord:** re-open the invite link from [section 1](#1-discord-developer-portal-setup) so the bot gets *Create Private Threads* and *Send Messages in Threads*. Optionally turn on **Message Content Intent** (Developer Portal → Bot) so members don't have to @mention the bot in its threads. Admins see private threads if their role has Administrator or *Manage Threads*.
+
+On startup the log says `ai: connected to Open WebUI 0.13.x, model …` and lists the tool IDs, or explains what's wrong (wrong model ID, unreachable, no member tools).
 
 ## Status board
 
@@ -493,6 +536,7 @@ src/
                         access gates, ping roles, Discord-side settings, live messages
   services/             one thin API client per service
   modules/              one file per feature (see table above)
+  ai/                   AI helper: conversations and turns, instructions, Discord formatting
   redownload/           /redownload: app adapters, release picking, limits, the job state machine
   notify/               event types, batching notifier, embed rendering
   webhooks/             one payload parser per sender
@@ -521,6 +565,10 @@ docker-entrypoint.sh    fixes /data ownership for PUID:PGID, then drops root
 | `/plex` says the account isn't on the share list | They signed in with a different Plex account than the one you shared with, or the invite isn't accepted yet. Once fixed, they run `/plex` again. This only blocks redownloads when `/admin redownloads plexcheck` is on |
 | A redownload says 🆘 needs admin | Follow the log entry: finish the import in the app's Activity → Queue → Manual Import (or restore the old file from the recycling bin), then press **Mark resolved** |
 | Unraid can't pull the image | Make the GHCR package public, or `docker login ghcr.io` (see section 4) |
+| The AI helper says it's offline | Check the log line starting `ai:`. Usual causes: `OPENWEBUI_URL` uses localhost (use the container name or host IP), the API key is wrong or API keys aren't allowed, or `OPENWEBUI_MODEL` isn't one of the IDs it lists |
+| The AI only chats, never looks anything up | `AI_MEMBER_TOOL_IDS` is empty or the IDs don't match Admin Settings → Integrations. The model also needs native function calling (Open WebUI's default) |
+| @mentions get answered by DM instead of a thread | The bot can't make private threads in that channel: give it *Create Private Threads* and *Send Messages in Threads* (or re-open the invite link) |
+| Members have to @mention the bot in its threads | Turn on Message Content Intent in the Developer Portal → Bot, then restart the bot |
 
 ## Not used
 

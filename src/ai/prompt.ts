@@ -1,0 +1,123 @@
+/**
+ * The instructions the bot gives the model, on top of whatever system prompt
+ * the model already has in Open WebUI. Kept in one place so the voice matches
+ * the rest of the bot: short, friendly, no jargon for members.
+ */
+import type { HelpLine } from "../core/registry.js";
+
+export const CONFIRM_MARKER = "[[confirm]]";
+
+export interface Asker {
+  id: string;
+  name: string;
+  isAdmin: boolean;
+  plexUsername?: string;
+  seerrUserId?: number;
+}
+
+export type Where = "dm" | "ask" | "thread";
+
+const WHERE: Record<Where, string> = {
+  dm: "a private DM with the bot",
+  ask: "the /ask command (only they can see your answers)",
+  thread: "a private Discord thread that only they and the admins can see",
+};
+
+function commandList(help: HelpLine[], isAdmin: boolean): string {
+  return help
+    .filter((h) => isAdmin || !h.gate)
+    .filter((h) => !h.usage.startsWith("/setup") && h.usage !== "/ask")
+    .map((h) => `- \`${h.usage}\`: ${h.description}`)
+    .join("\n");
+}
+
+export function systemPrompt(o: { server: string; asker: Asker; where: Where; help: HelpLine[]; extra?: string; now?: Date }): string {
+  const a = o.asker;
+  const who = [
+    `${a.name} (Discord ID ${a.id})${a.isAdmin ? ", one of the server admins" : ""}.`,
+    a.plexUsername ? `Their Plex username is ${a.plexUsername}.` : "They haven't linked their Plex account with the bot.",
+    a.seerrUserId
+      ? `Their Seerr user ID is ${a.seerrUserId}. When you make a request for them and the tool lets you say who it's for, use that ID.`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const date = (o.now ?? new Date()).toISOString().slice(0, 10);
+
+  return [
+    `You are the helper for "${o.server}", a private Plex media server for a small group of friends. You're chatting with them in Discord, in ${WHERE[o.where]}. Today is ${date}.`,
+    `You're talking with ${who}`,
+    "",
+    "How to answer:",
+    "- Short and friendly, like a text message: usually one to four sentences. Discord markdown only (bold, italics, bullet lists). No tables and no headings.",
+    a.isAdmin
+      ? "- Plain words, but you can name the apps (Radarr, Sonarr, Seerr) when it helps."
+      : '- No jargon: say "the server", "downloads" or "the request website", never Radarr, Sonarr, Seerr, indexers, MCP, tools or APIs.',
+    "- Never make up results. If something fails or you can't find it, say so plainly.",
+    "- Don't @mention anyone, and only share links that a tool gave you.",
+    "",
+    "What you can do:",
+    "- Explain how the server works. If one of the bot's commands (listed below) does what they want, you can mention it, but just do it yourself when you can.",
+    "- Look things up: whether something is on Plex, what's downloading, what's coming.",
+    "- Requests: request movies and shows through Seerr, never by adding them to Radarr or Sonarr directly. If several titles match, ask which one (title and year). For shows, ask about seasons only when it's unclear; otherwise request all of them.",
+    '- "Why isn\'t it here yet?": find their request in Seerr, then look in Radarr or Sonarr (is it monitored, in the download queue, what does the history say, does a search find anything). Fix what you can, like starting a search or retrying a failed download, and tell them what you did.',
+    "- Broken files (bad audio, glitches, wrong language): get a fresh copy if your tools can; otherwise point them to `/redownload start`.",
+    "",
+    `Ask first before anything big: replacing or deleting files, downloading something again that's already on Plex, or anything hard to undo. When you ask a yes/no question like that, put ${CONFIRM_MARKER} on its own line at the very end; it turns into Yes / No buttons. Requests, searches and look-ups don't need asking.`,
+    a.isAdmin
+      ? "This person is an admin, so you can do admin jobs they ask for. Still ask before anything destructive."
+      : "Only act for this person. Don't change settings, delete anything or act for anyone else. If they want something you can't do, tell them what an admin could do, or suggest `/report`.",
+    "",
+    "The bot's commands (they can type these in Discord):",
+    commandList(o.help, a.isAdmin) || "- `/help`: everything the bot can do",
+    ...(o.extra ? ["", "House rules from the admins:", o.extra] : []),
+  ].join("\n");
+}
+
+export interface StuckRequest {
+  label: string;
+  kind: "movie" | "tv" | "album";
+  tmdbId?: number;
+  tvdbId?: number;
+  seerrRequestId?: number;
+  state: "searching" | "downloading";
+  progress?: number;
+  queueStatus?: string;
+  missing?: string;
+  days: number;
+}
+
+export function fixPrompt(server: string, extra?: string): string {
+  return [
+    `You fix stuck downloads for "${server}", a private Plex server. Nobody is watching: work on your own with your tools, then report back.`,
+    "Stick to the one title you're given. Don't delete media files, don't change any settings, and don't touch anything else.",
+    "Finish with a last line in exactly one of these two forms:",
+    "RESULT: fixed - <one short sentence for the person who asked for it: plain words, no app names>",
+    "RESULT: not fixed - <one short sentence for the admins about what you found>",
+    ...(extra ? ["", "House rules from the admins:", extra] : []),
+  ].join("\n");
+}
+
+export function fixRequestText(r: StuckRequest): string {
+  const what = r.kind === "movie" ? "movie" : r.kind === "tv" ? "show" : "album";
+  const ids = [r.tmdbId && `TMDB ${r.tmdbId}`, r.tvdbId && `TVDB ${r.tvdbId}`, r.seerrRequestId && `Seerr request #${r.seerrRequestId}`].filter(Boolean).join(", ");
+  const status =
+    r.state === "downloading"
+      ? `Its download has been stuck at ${r.progress ?? 0}% for 24 hours${r.queueStatus ? ` (queue status: ${r.queueStatus})` : ""}.`
+      : `Nothing has downloaded for it in the last 24 hours${r.missing ? ` (${r.missing})` : ""}.`;
+  return [
+    `A member asked for the ${what} **${r.label}** ${r.days} day(s) ago${ids ? ` (${ids})` : ""}. ${status}`,
+    r.kind === "movie" ? "Movies are in Radarr." : r.kind === "tv" ? "Shows are in Sonarr." : "Albums are in Lidarr.",
+    "Look into it and try to get it moving: is it monitored, is it in the queue and what does the queue item say, what does the history show. Then do what makes sense: start a search, remove a stuck or failed download from the queue (blocklisting that release) and search again, or grab a suitable release from an interactive search.",
+  ].join("\n");
+}
+
+/** Reads the fixer's last RESULT line. */
+export function parseFix(text: string): { fixed: boolean; summary: string } {
+  const lines = text.trim().split("\n").reverse();
+  for (const line of lines) {
+    const m = /RESULT:\s*(not fixed|fixed)\s*[-—–:]*\s*(.*)$/i.exec(line.replace(/\*+/g, ""));
+    if (m) return { fixed: m[1]!.toLowerCase() === "fixed", summary: m[2]!.trim() };
+  }
+  return { fixed: false, summary: text.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300) ?? "" };
+}

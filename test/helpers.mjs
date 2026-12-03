@@ -177,6 +177,7 @@ export function fakeInteraction({ options = {}, customId, userId = "u1", roles =
     member: { roles },
     memberPermissions: { has: () => false },
     customId,
+    inGuild: () => true,
     deferred: false,
     replied: false,
     log,

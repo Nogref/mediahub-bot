@@ -18,6 +18,7 @@ import type { ModuleFactory } from "../core/module.js";
 import { TtlCache } from "../core/ttlCache.js";
 import type { AurralClient } from "../services/aurral.js";
 import { albumComplete, albumCover, type LidarrAlbum, type LidarrClient } from "../services/lidarr.js";
+import { askHelperRow } from "../ai/pointer.js";
 
 const MAX_RESULTS = 5;
 type Source = "lidarr" | "aurral";
@@ -122,7 +123,10 @@ export const musicRequests: ModuleFactory = ({ services, store, cfg, bus }) => {
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const { candidates } = await search(q);
     if (!candidates.length) {
-      await i.editReply(`🔍 No albums found for **${truncate(q, 80)}**. Try "artist album" or check the spelling.`);
+      await i.editReply({
+        content: `🔍 No albums found for **${truncate(q, 80)}**. Try "artist album" or check the spelling.`,
+        components: askHelperRow(cfg, `I searched for the album "${q}" with /request album and nothing came up. Can you help me find it?`),
+      });
       return;
     }
     const sid = shortId();

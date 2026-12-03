@@ -2,6 +2,7 @@
 import type { Config } from "../config.js";
 import { AurralClient } from "./aurral.js";
 import { LidarrClient } from "./lidarr.js";
+import { OpenWebUIClient } from "./openwebui.js";
 import { PlexClient } from "./plex.js";
 import { SeerrClient } from "./seerr.js";
 import { ArrClient, NavidromeClient, TautulliClient, type HealthCheckable } from "./simple.js";
@@ -17,6 +18,7 @@ export interface Services {
   wizarr?: WizarrClient;
   radarr?: ArrClient;
   sonarr?: ArrClient;
+  openwebui?: OpenWebUIClient;
 }
 
 export function buildServices(cfg: Config): Services {
@@ -30,11 +32,12 @@ export function buildServices(cfg: Config): Services {
     wizarr: cfg.wizarr && new WizarrClient(cfg.wizarr),
     radarr: cfg.radarr && new ArrClient("Radarr", cfg.radarr),
     sonarr: cfg.sonarr && new ArrClient("Sonarr", cfg.sonarr),
+    openwebui: cfg.ai && new OpenWebUIClient(cfg.ai),
   };
 }
 
 /** Status-board order. Only configured services appear. */
-const ORDER: Array<keyof Services> = ["plex", "seerr", "tautulli", "lidarr", "aurral", "navidrome", "wizarr", "radarr", "sonarr"];
+const ORDER: Array<keyof Services> = ["plex", "seerr", "tautulli", "lidarr", "aurral", "navidrome", "wizarr", "radarr", "sonarr", "openwebui"];
 
 export function healthTargets(services: Services): Array<{ key: string; client: HealthCheckable }> {
   return ORDER.flatMap((key) => {

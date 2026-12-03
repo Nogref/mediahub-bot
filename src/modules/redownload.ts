@@ -41,6 +41,7 @@ import { plexTvFor } from "../services/plextv.js";
 import { MissingStore } from "../missing/store.js";
 import { confirmedPlex as checkPlex } from "../redownload/gate.js";
 import { ADMIN } from "./parents.js";
+import { askHelperRow } from "../ai/pointer.js";
 
 const BIN_CACHE_MS = 5 * 60_000;
 
@@ -130,7 +131,12 @@ export const redownload: ModuleFactory = (ctx) => {
       const hits = await library.search(pick, 2);
       if (hits.length !== 1) {
         return void (await i.editReply(
-          hits.length ? `More than one title matches **${truncate(pick, 60)}**. Pick one from the suggestions as you type.` : `I couldn't find **${truncate(pick, 60)}** in the library. Pick a title from the suggestions as you type.`,
+          hits.length
+            ? `More than one title matches **${truncate(pick, 60)}**. Pick one from the suggestions as you type.`
+            : {
+                content: `I couldn't find **${truncate(pick, 60)}** in the library. Pick a title from the suggestions as you type.`,
+                components: askHelperRow(cfg, `I want to replace a broken file for "${pick}", but /redownload couldn't find it in the library. Can you help?`),
+              },
         ));
       }
       value = hits[0].value;

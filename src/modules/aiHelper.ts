@@ -1,0 +1,379 @@
+/**
+ * AI helper: members ask in plain words and your Open WebUI model answers,
+ * using its MCP tools. Every slash command keeps working as before; this is
+ * for people who don't know (or don't want) the commands.
+ *
+ *   /ask question:…      private answer only they see; follow-ups with /ask continue it
+ *   DM the bot           a private conversation
+ *   @mention the bot     moves into a private thread (just them + admins)
+ *
+ * A conversation is forgotten after AI_IDLE_MINUTES of quiet; its thread is
+ * archived. Members get the safe MCP tool copies (AI_MEMBER_TOOL_IDS), admins
+ * the full ones. Requests the AI makes in Seerr get the usual DM tracker, and
+ * a tracker that's stuck for a day lets the AI try a fix before admins hear.
+ */
+import {
+  ChannelType,
+  Events,
+  MessageFlags,
+  PermissionFlagsBits,
+  ThreadAutoArchiveDuration,
+  type ChatInputCommandInteraction,
+  type GuildMember,
+  type Message,
+  type MessageComponentInteraction,
+  type RepliableInteraction,
+  type SendableChannels,
+  type TextChannel,
+  type ThreadChannel,
+} from "discord.js";
+import type { Config } from "../config.js";
+import { DiscordCodes, discordErrorCode, truncate } from "../core/discord.js";
+import { log } from "../core/logger.js";
+import type { BotModule, ModuleFactory } from "../core/module.js";
+import type { HelpLine } from "../core/registry.js";
+import { RedownloadStore } from "../redownload/store.js";
+import { requestLabel } from "../requests/render.js";
+import { OpenWebUIClient, type TurnResult } from "../services/openwebui.js";
+import { AiHelper, type Conversation, type Outlet } from "../ai/helper.js";
+import { askPrompts } from "../ai/pointer.js";
+import type { Reply } from "../ai/format.js";
+import { parseFix, type Asker } from "../ai/prompt.js";
+
+const SWEEP_MS = 60_000;
+const NO_PINGS = { parse: [] as const };
+
+/** Admin check for a fetched guild member (messages and DMs have no interaction to ask). */
+export function memberIsAdmin(member: GuildMember | null | undefined, cfg: Config): boolean {
+  if (!member?.id) return false;
+  if (member.guild?.ownerId && member.guild.ownerId === member.id) return true;
+  if (cfg.adminRoleId) return member.roles?.cache?.has(cfg.adminRoleId) ?? false;
+  return member.permissions?.has?.(PermissionFlagsBits.Administrator) ?? false;
+}
+
+/** The text of a message, without the bot's own @mention. */
+export function stripMention(content: string, botId: string): string {
+  return content
+    .replace(new RegExp(`<@!?${botId}>`, "g"), "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .trim();
+}
+
+/** Answers in a DM or thread: a "Thinking…" note, then the answer as new messages (so phones buzz). */
+function channelOutlet(channel: SendableChannels, ping?: string): Outlet {
+  let status: Message | undefined;
+  let typing: NodeJS.Timeout | undefined;
+  return {
+    async progress(text) {
+      if ("sendTyping" in channel) {
+        void channel.sendTyping().catch(() => undefined);
+        typing ??= setInterval(() => void channel.sendTyping().catch(() => undefined), 8000);
+      }
+      if (status) await status.edit({ content: text }).catch(() => undefined);
+      else status = await channel.send({ content: text, allowedMentions: NO_PINGS }).catch(() => undefined);
+    },
+    async reply(replies) {
+      if (typing) clearInterval(typing);
+      await status?.delete().catch(() => undefined);
+      for (const [k, r] of replies.entries()) {
+        const content = k === 0 && ping ? `<@${ping}> ${r.content}` : r.content;
+        await channel.send({ content, components: r.components ?? [], allowedMentions: k === 0 && ping ? { users: [ping] } : NO_PINGS }).catch((err) => log.warn(`ai: couldn't post an answer: ${(err as Error).message}`));
+      }
+    },
+  };
+}
+
+/**
+ * Answers to an interaction, only visible to them. "reply" edits the deferred
+ * reply (/ask); "followup" leaves the message with the buttons alone and
+ * answers underneath it.
+ */
+function interactionOutlet(i: RepliableInteraction | MessageComponentInteraction, mode: "reply" | "followup"): Outlet {
+  let msgId: string | undefined;
+  const put = async (r: Reply) => {
+    const payload = { content: r.content, components: r.components ?? [], allowedMentions: NO_PINGS };
+    if (mode === "reply") return void (await i.editReply(payload));
+    if (msgId) return void (await i.webhook.editMessage(msgId, payload));
+    msgId = (await i.followUp({ ...payload, flags: MessageFlags.Ephemeral })).id;
+  };
+  return {
+    progress: (text) => put({ content: text }).catch(() => undefined),
+    async reply(replies) {
+      const [first, ...rest] = replies;
+      await put(first!).catch((err) => log.warn(`ai: couldn't post an answer: ${(err as Error).message}`));
+      for (const r of rest) await i.followUp({ content: r.content, components: r.components ?? [], allowedMentions: NO_PINGS, flags: MessageFlags.Ephemeral }).catch(() => undefined);
+    },
+  };
+}
+
+export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
+  return (ctx) => {
+    const { cfg, store, client, services, bus } = ctx;
+    if (!cfg.ai) return null;
+    const ai = cfg.ai;
+    const owui = services.openwebui ?? new OpenWebUIClient(ai);
+    const rstore = new RedownloadStore(store);
+    const guild = () => client.guilds.cache.get(cfg.guildId);
+    const hinted = new Set<string>();
+    let sweeper: NodeJS.Timeout | undefined;
+    let canReadThreads = true;
+
+    const helper = new AiHelper({
+      cfg: cfg as Config & { ai: typeof ai },
+      store,
+      owui,
+      help: getHelp,
+      serverName: () => guild()?.name ?? "our server",
+      onTurn: (c, r, started) => void followRequests(c, r, started).catch((err) => log.debug(`ai: couldn't check for new requests: ${(err as Error).message}`)),
+    });
+
+    async function whoIs(userId: string): Promise<{ member: GuildMember | null; asker: Asker }> {
+      const g = guild() ?? (await client.guilds.fetch(cfg.guildId).catch(() => undefined));
+      const member = g ? await g.members.fetch(userId).catch(() => null) : null;
+      const user = member?.user ?? (await client.users.fetch(userId).catch(() => null));
+      return {
+        member,
+        asker: {
+          id: userId,
+          name: member?.displayName ?? user?.globalName ?? user?.username ?? "someone",
+          isAdmin: memberIsAdmin(member, cfg),
+          plexUsername: rstore.link(userId)?.plexUsername,
+          seerrUserId: await services.seerr?.userIdForDiscord(userId).catch(() => undefined),
+        },
+      };
+    }
+
+    function limitNote(userId: string, admin: boolean): string | undefined {
+      const wait = helper.limited(userId, admin);
+      return wait ? `🙏 You've asked me a lot this hour. Try again in ${wait} minute${wait === 1 ? "" : "s"}, or use the commands meanwhile (\`/help\`).` : undefined;
+    }
+
+    // ---- requests the AI made → trackers ------------------------------------
+
+    /**
+     * Seerr requests made during this turn, matched by the IDs the tools
+     * handled, get the usual live tracker for the person who asked.
+     */
+    async function followRequests(c: Conversation, r: TurnResult, started: number) {
+      const seerr = services.seerr;
+      if (!seerr || c.where === "fix") return;
+      // Only the request tools' own arguments and results: search results list lots of IDs.
+      const made = r.calls.filter((x) => x.status === "completed" && /request/i.test(x.name));
+      if (!made.length) return;
+      const numbers = new Set((made.map((x) => `${x.args} ${x.output ?? ""}`).join(" ").match(/\d+/g) ?? []).map(Number));
+      for (const req of await seerr.recentRequests(20)) {
+        const created = req.createdAt ? Date.parse(req.createdAt) : 0;
+        if (created < started - 120_000) continue;
+        if (!numbers.has(req.id) && !(req.media?.tmdbId && numbers.has(req.media.tmdbId))) continue;
+        bus.emit("ai-request-made", { request: req, discordUserId: c.ownerId });
+      }
+    }
+
+    // ---- stuck trackers → let the AI try a fix ------------------------------
+
+    ctx.hooks.stallFixer = ai.stallFixes
+      ? async (r, t) => {
+          const days = Math.max(1, Math.round((Date.now() - r.createdAt) / 86_400_000));
+          const missing = r.kind === "tv" && t.seasons?.length ? t.seasons.filter((s) => s.aired > s.onPlex).map((s) => `season ${s.season}: ${s.aired - s.onPlex} episode(s) missing`).join(", ") : undefined;
+          const { asker } = await whoIs(r.discordUserId);
+          const logChannelId = cfg.channels.redownloadLog ?? cfg.channels.admin;
+          return helper.fix(
+            { label: requestLabel(r), kind: r.kind, tmdbId: r.tmdbId, tvdbId: r.tvdbId, seerrRequestId: r.seerrRequestId, state: t.state === "downloading" ? "downloading" : "searching", progress: t.progress, queueStatus: t.queueStatus, missing, days },
+            { requestId: r.id, userId: r.discordUserId, name: asker.name, logChannelId },
+            async (conv, replies) => {
+              const ch = logChannelId ? await client.channels.fetch(logChannelId).catch(() => null) : null;
+              if (!ch?.isSendable()) return;
+              await channelOutlet(ch as SendableChannels).reply([{ content: `🔧 Trying to unstick **${requestLabel(r)}** for <@${r.discordUserId}>:` }, ...replies]);
+            },
+          );
+        }
+      : undefined;
+
+    // ---- conversations ------------------------------------------------------
+
+    async function converse(key: string, where: Conversation["where"], userId: string, text: string, out: Outlet, channelId?: string) {
+      const { member, asker } = await whoIs(userId);
+      if (!member) {
+        await out.reply([{ content: "I only help members of our Discord server." }]);
+        return;
+      }
+      const limited = limitNote(userId, asker.isAdmin);
+      if (limited) return void (await out.reply([{ content: limited }]));
+      const c = helper.open(key, { where, ownerId: userId, ownerName: asker.name, admin: asker.isAdmin, channelId });
+      await helper.ask(c, text, out, asker);
+    }
+
+    async function onAsk(i: ChatInputCommandInteraction) {
+      const text = i.options.getString("question", true).trim();
+      await i.deferReply({ flags: MessageFlags.Ephemeral });
+      await converse(`ask:${i.user.id}`, "ask", i.user.id, text, interactionOutlet(i, "reply"));
+    }
+
+    async function onDM(msg: Message, text: string) {
+      if (!text) return void (await msg.reply({ content: "👋 Hi! Ask me anything about the server in plain words, like \"can you add Dune?\" or \"why is my show not here yet?\"", allowedMentions: NO_PINGS }).catch(() => undefined));
+      await converse(`dm:${msg.author.id}`, "dm", msg.author.id, text, channelOutlet(msg.channel as SendableChannels), msg.channelId);
+    }
+
+    async function onThreadMessage(msg: Message, ownerId: string, text: string) {
+      if (msg.author.id !== ownerId) return; // admins can talk to the member without waking the AI
+      if (!text) {
+        if (!canReadThreads && !hinted.has(msg.channelId)) {
+          hinted.add(msg.channelId);
+          await msg.reply({ content: `Start your message with <@${client.user!.id}> so I can read it.`, allowedMentions: NO_PINGS }).catch(() => undefined);
+        }
+        return;
+      }
+      await converse(`thread:${msg.channelId}`, "thread", ownerId, text, channelOutlet(msg.channel as SendableChannels, ownerId), msg.channelId);
+    }
+
+    /** An @mention in a channel: move it into a private thread. */
+    async function onMention(msg: Message, text: string) {
+      const { member, asker } = await whoIs(msg.author.id);
+      if (!member) return;
+      const ask = text || "Hi!";
+      const base = msg.channel.isThread() ? msg.channel.parent : msg.channel;
+      let thread: ThreadChannel | undefined;
+      if (base?.type === ChannelType.GuildText) {
+        try {
+          thread = await (base as TextChannel).threads.create({
+            name: truncate(`💬 ${asker.name}: ${ask.replace(/\s+/g, " ")}`, 95),
+            type: ChannelType.PrivateThread,
+            invitable: false,
+            autoArchiveDuration: ThreadAutoArchiveDuration.OneHour,
+            reason: `AI helper conversation for ${asker.name}`,
+          });
+          await thread.members.add(msg.author.id);
+        } catch (err) {
+          log.warn(`ai: couldn't open a private thread in #${base.name} (needs Create Private Threads and Send Messages in Threads): ${(err as Error).message}`);
+          await thread?.delete().catch(() => undefined);
+          thread = undefined;
+        }
+      }
+      if (!thread) {
+        // No thread possible here: carry on in DMs.
+        try {
+          const dmc = await msg.author.createDM();
+          await dmc.send({ content: `💬 You asked in <#${msg.channelId}>:\n>>> ${ask}`, allowedMentions: NO_PINGS });
+          await msg.react("📬").catch(() => undefined);
+          await converse(`dm:${msg.author.id}`, "dm", msg.author.id, ask, channelOutlet(dmc), dmc.id);
+        } catch {
+          await msg.reply({ content: "I couldn't open a private chat with you here. Try `/ask`, or DM me.", allowedMentions: NO_PINGS }).catch(() => undefined);
+        }
+        return;
+      }
+      helper.addThread(thread.id, msg.author.id);
+      await thread.send({ content: `💬 **${asker.name}** asked:\n>>> ${ask}`, allowedMentions: NO_PINGS });
+      // Move it: the question shouldn't sit in the open channel.
+      await msg.delete().catch((err) => {
+        if (discordErrorCode(err) !== DiscordCodes.UnknownMessage) log.info(`ai: couldn't remove the original message (needs Manage Messages there): ${(err as Error).message}`);
+      });
+      await converse(`thread:${thread.id}`, "thread", msg.author.id, ask, channelOutlet(thread as SendableChannels, msg.author.id), thread.id);
+    }
+
+    async function onMessage(msg: Message) {
+      if (msg.author.bot || msg.webhookId || msg.system) return;
+      const me = client.user;
+      if (!me) return;
+      const text = stripMention(msg.content ?? "", me.id);
+      if (!msg.guildId) {
+        if (msg.channel.type === ChannelType.DM) await onDM(msg, text);
+        return;
+      }
+      if (msg.guildId !== cfg.guildId) return;
+      const owner = msg.channel.isThread() ? helper.threads()[msg.channelId] : undefined;
+      if (owner) return onThreadMessage(msg, owner.ownerId, text);
+      if (msg.mentions.has(me, { ignoreEveryone: true, ignoreRoles: true, ignoreRepliedUser: true })) await onMention(msg, text);
+    }
+
+    // ---- buttons --------------------------------------------------------------
+
+    async function onButton(i: MessageComponentInteraction) {
+      const [, action, id] = i.customId.split(":");
+      if (action === "ask") {
+        const prompt = askPrompts.get(id ?? "");
+        if (!prompt) return void (await i.reply({ content: "This button has expired. Try `/ask` instead.", flags: MessageFlags.Ephemeral }));
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        return converse(`ask:${i.user.id}`, "ask", i.user.id, prompt, interactionOutlet(i, "reply"));
+      }
+      const c = helper.byId(id ?? "");
+      if (!c) return void (await i.reply({ content: "That conversation has ended. Ask me again to start a new one.", flags: MessageFlags.Ephemeral }));
+      // In a server the interaction says who's an admin; in DMs, look them up.
+      const admin = i.inGuild() ? ctx.access.isAdmin(i) : memberIsAdmin(await guild()?.members.fetch(i.user.id).catch(() => null), cfg);
+      const allowed = c.where === "fix" ? admin : i.user.id === c.ownerId || admin;
+      if (!allowed) return void (await i.reply({ content: c.where === "fix" ? "Only admins can decide this." : "That's someone else's conversation.", flags: MessageFlags.Ephemeral }));
+
+      const ephemeral = i.message.flags.has(MessageFlags.Ephemeral);
+      const said = action === "yes" ? "Yes, go ahead." : action === "no" ? "No, don't." : action === "approve" ? "✅ Go ahead" : "✖️ Don't";
+      // Keep their question visible, drop the buttons, and note the choice.
+      const who = i.user.id === c.ownerId ? "You" : ((i.member as GuildMember | null)?.displayName ?? i.user.globalName ?? i.user.username ?? "An admin");
+      await i.update({ content: `${i.message.content}\n-# ${who} chose: ${said}`, components: [] });
+      const out = ephemeral || !i.channel?.isSendable() ? interactionOutlet(i, "followup") : channelOutlet(i.channel as SendableChannels, c.where === "thread" ? c.ownerId : undefined);
+
+      if (action === "yes" || action === "no") return helper.ask(c, said, out);
+      const r = await helper.resolve(c, action === "approve", out);
+      if (c.where === "fix" && r?.done && c.requestId) await afterFixApproval(c, r);
+    }
+
+    /** An admin approved (or refused) what the fixer wanted to do: tell the member if it worked. */
+    async function afterFixApproval(c: Conversation, r: TurnResult) {
+      const fix = parseFix(r.text);
+      const req = store.requestById(c.requestId!);
+      if (!fix.fixed || !req) return;
+      bus.emit("ai-fixed", { requestId: req.id, summary: fix.summary });
+    }
+
+    // ---- housekeeping ---------------------------------------------------------
+
+    async function sweep() {
+      for (const c of helper.expire()) {
+        if (c.where !== "thread" || !c.channelId) continue;
+        const ch = await client.channels.fetch(c.channelId).catch(() => null);
+        if (ch?.isThread() && !ch.archived) await ch.setArchived(true, "Conversation ended").catch(() => undefined);
+      }
+    }
+
+    async function checkConnection() {
+      try {
+        const version = await owui.version();
+        const models = await owui.models();
+        if (!models.includes(ai.model)) {
+          log.warn(`ai: Open WebUI ${version ?? ""} is up, but model "${ai.model}" isn't one this API key can use. Available: ${models.slice(0, 15).join(", ") || "none"}. Set OPENWEBUI_MODEL to one of those.`);
+        } else {
+          log.info(`ai: connected to Open WebUI ${version ?? ""}, model ${ai.model}; member tools: ${ai.memberTools.join(", ") || "none"}; admin tools: ${ai.adminTools.join(", ") || "none"}`);
+        }
+        if (!ai.memberTools.length) log.warn("ai: AI_MEMBER_TOOL_IDS is empty, so the AI can only chat, not look anything up or act. See the README's AI helper section.");
+      } catch (err) {
+        log.warn(`ai: couldn't reach Open WebUI at ${ai.url}: ${(err as Error).message}. The helper will say it's offline until it can.`);
+      }
+    }
+
+    client.on(Events.MessageCreate, (m) => void onMessage(m).catch((err) => log.warn(`ai: message handling failed: ${(err as Error).message}`)));
+
+    const mod: BotModule & { sweep: typeof sweep; helper: AiHelper } = {
+      // exposed for tests
+      sweep,
+      helper,
+      name: "ai-helper",
+      commands: [
+        {
+          name: "ask",
+          description: "Ask me anything in plain words: requests, problems, how things work",
+          build: (b) => b.addStringOption((o) => o.setName("question").setDescription('e.g. "can you add Dune?" or "why is my show not here yet?"').setRequired(true).setMaxLength(1500)),
+          execute: onAsk,
+        },
+      ],
+      components: { ai: onButton },
+      start: () => {
+        canReadThreads = ctx.client.options.intents.has("MessageContent");
+        if (!canReadThreads) log.warn("ai: the Message Content intent is off, so in private threads members need to @mention the bot on each message. Turn it on in the Discord Developer Portal → Bot → Privileged Gateway Intents.");
+        void checkConnection();
+        sweeper = setInterval(() => void sweep().catch(() => undefined), SWEEP_MS);
+      },
+      stop: () => {
+        if (sweeper) clearInterval(sweeper);
+      },
+    };
+    return mod;
+  };
+}

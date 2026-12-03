@@ -6,6 +6,7 @@
 import type { Client, SendableChannels } from "discord.js";
 import type { Config } from "../config.js";
 import type { Store, TrackedRequest } from "../core/db.js";
+import type { FixOutcome } from "../core/module.js";
 import { dm } from "../core/discord.js";
 import { log } from "../core/logger.js";
 import { snapshot, type ProgressDeps, type Snapshot } from "./progress.js";
@@ -26,6 +27,7 @@ const EVERY: Record<string, number> = {
   not_out: 6 * HOUR,
 };
 export const STALL_AFTER = DAY;
+const sentence = (s: string) => s.trim().replace(/[.!?]?$/, (m) => m || ".");
 const DEFAULT_INTRO = "📬 Got your request! I'll keep this updated, and message you when it's ready.";
 
 export interface RequestEngineDeps {
@@ -36,6 +38,8 @@ export interface RequestEngineDeps {
   cfg: Config;
   /** Where to @ the member when their DMs are closed (only while announcements are on). */
   fallbackChannel?: () => string | undefined;
+  /** The AI helper, when it's on: gets one go at a stuck request before anyone is told. */
+  fixer?: (r: TrackedRequest, t: RqTracker) => Promise<FixOutcome | undefined>;
 }
 
 interface Editable {
@@ -246,12 +250,80 @@ export class RequestEngine {
   }
 
   private async stalled(r: TrackedRequest, t: RqTracker) {
+    // The AI helper gets one go first (in the background: it can take minutes).
+    if (this.d.fixer && !t.aiFix) {
+      t.aiFix = { at: Date.now(), running: true };
+      void this.runFix(r.id, { ...t });
+      return;
+    }
+    await this.alertStalled(r, t);
+  }
+
+  /** Waits for any check of this request to finish, then holds it while `fn` runs. */
+  private async exclusive<T>(id: number, fn: () => Promise<T>): Promise<T> {
+    while (this.busy.has(id)) await new Promise((res) => setTimeout(res, 50));
+    this.busy.add(id);
+    try {
+      return await fn();
+    } finally {
+      this.busy.delete(id);
+    }
+  }
+
+  /** `t0`: the tracker as it was when it got stuck (not saved yet when this starts). */
+  private async runFix(requestId: number, t0: RqTracker) {
+    const r = this.d.store.requestById(requestId);
+    if (!r) return;
+    let fix: FixOutcome | undefined;
+    try {
+      fix = await this.d.fixer!(r, t0);
+    } catch (err) {
+      log.warn(`requests: the AI helper's fix for ${r.title} failed: ${(err as Error).message}`);
+    }
+    await this.exclusive(requestId, async () => {
+      const t = this.d.tstore.get(requestId);
+      if (!t || RQ_FINAL.includes(t.state)) return;
+      t.aiFix = { at: t.aiFix?.at ?? Date.now(), fixed: fix?.fixed, summary: fix?.summary };
+      if (fix?.fixed) {
+        // Give it another day before telling anyone else.
+        this.restartClock(t);
+        this.d.tstore.save(t);
+        log.info(`requests: the AI helper unstuck ${r.title}: ${fix.summary}`);
+        await this.say(r, `🔧 **${requestLabel(r)}** was stuck, so I took a look: ${sentence(fix.summary)} I'll keep watching.`);
+        return;
+      }
+      this.d.tstore.save(t);
+      await this.alertStalled(r, t);
+    });
+  }
+
+  /** An admin approved what the AI wanted to do, and it worked. */
+  async aiFixed(requestId: number, summary: string) {
+    await this.exclusive(requestId, async () => {
+      const r = this.d.store.requestById(requestId);
+      const t = this.d.tstore.get(requestId);
+      if (!r || !t || RQ_FINAL.includes(t.state)) return;
+      t.aiFix = { at: t.aiFix?.at ?? Date.now(), fixed: true, summary };
+      this.restartClock(t);
+      this.d.tstore.save(t);
+      await this.say(r, `🔧 **${requestLabel(r)}** was stuck, so we took a look: ${sentence(summary)} I'll keep watching.`);
+    });
+  }
+
+  private restartClock(t: RqTracker) {
+    t.stalledAt = undefined;
+    t.lastActivityAt = Date.now();
+    if (t.state === "stalled") t.state = "searching";
+  }
+
+  private async alertStalled(r: TrackedRequest, t: RqTracker) {
     const label = requestLabel(r);
+    const ai = t.aiFix?.summary ? `\n🤖 The AI helper ${t.aiFix.fixed ? "tried a fix earlier" : "had a look"}: ${t.aiFix.summary}` : "";
     const tv = r.kind === "tv" && t.seasons?.length ? ` (${t.seasons.filter((s) => s.aired > s.onPlex).map((s) => `S${s.season}: ${s.aired - s.onPlex} missing`).join(", ")})` : "";
     if (t.state === "downloading") {
       await this.say(r, `⚠️ The download of **${label}** has been stuck for a day. I've let the admins know, and I'll keep watching.`);
       await this.postLog(
-        `⚠️ <@${r.discordUserId}>'s request for **${label}** has been stuck at ${t.progress ?? 0}% for 24 hours. Check ${this.app(r)} → Activity and the download client.`,
+        `⚠️ <@${r.discordUserId}>'s request for **${label}** has been stuck at ${t.progress ?? 0}% for 24 hours. Check ${this.app(r)} → Activity and the download client.${ai}`,
       );
       return;
     }
@@ -263,7 +335,7 @@ export class RequestEngine {
         : `😕 Still no luck with **${label}**: there's no copy out there yet. I've let the admins know, and I'll keep watching. You'll hear from me when it's ready.`,
     );
     await this.postLog(
-      `🔎 <@${r.discordUserId}> asked for **${label}**${tv} ${Math.round((Date.now() - r.createdAt) / DAY) || 1} day(s) ago and nothing has downloaded in the last 24 hours. Check ${this.app(r)} → Wanted / Activity, or grab it manually.`,
+      `🔎 <@${r.discordUserId}> asked for **${label}**${tv} ${Math.round((Date.now() - r.createdAt) / DAY) || 1} day(s) ago and nothing has downloaded in the last 24 hours. Check ${this.app(r)} → Wanted / Activity, or grab it manually.${ai}`,
     );
   }
 

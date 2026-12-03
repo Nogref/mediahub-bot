@@ -54,6 +54,10 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
     const board = new LiveMessage(client, store, "help");
     const sections = (): Section[] => [
       {
+        title: "💬 Not sure which command?",
+        entries: [{ cmds: ["/ask"], text: "Just ask me in plain words. You can also DM me, or @mention me in a channel for a private chat" }],
+      },
+      {
         title: "🎬 Get something new",
         entries: [
           { cmds: ["/request movie", "/request series", "/request album"], text: "Ask for it, and I'll DM you as it downloads" },

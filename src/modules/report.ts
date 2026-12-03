@@ -9,6 +9,7 @@ import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
 import { dmFallbackChannel } from "../notify/announce.js";
 import { IssueType, MediaStatus, type SeerrMediaType, type SeerrSearchResult } from "../services/seerr.js";
+import { askHelperRow } from "../ai/pointer.js";
 
 const PROBLEMS = [
   { name: "Video (picture, quality, wrong file)", value: "video" },
@@ -85,7 +86,10 @@ export const report: ModuleFactory = ({ services, store, cfg, client, notifier }
     } else {
       const hit = (await seerr!.search(raw)).find(inLibrary);
       if (!hit) {
-        await i.editReply(`I couldn't find **${truncate(raw, 80)}** in the library. Pick a title from the suggestions as you type.`);
+        await i.editReply({
+          content: `I couldn't find **${truncate(raw, 80)}** in the library. Pick a title from the suggestions as you type.`,
+          components: askHelperRow(cfg, `I wanted to report a problem with "${raw}", but /report couldn't find it in the library. Can you help?`),
+        });
         return;
       }
       type = hit.mediaType as SeerrMediaType;

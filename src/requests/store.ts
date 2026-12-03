@@ -44,6 +44,8 @@ export interface RqTracker {
   onPlex?: number;
   nextCheckAt?: number;
   errorCount?: number;
+  /** The AI helper's attempt to unstick it (once per request). */
+  aiFix?: { at: number; fixed?: boolean; summary?: string; running?: boolean };
 }
 
 export class RequestTrackerStore {

@@ -33,6 +33,7 @@ import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
 import { TtlCache } from "../core/ttlCache.js";
 import { SETUP } from "./parents.js";
+import { isHelperThread } from "../ai/helper.js";
 
 const KEY = "commandsOnly";
 const DM_COOLDOWN_MS = 6 * 3_600_000;
@@ -73,6 +74,9 @@ export const commandsOnly: ModuleFactory = ({ cfg, store, client }) => {
   async function shouldRemove(msg: Message): Promise<boolean> {
     if (!msg.guildId || msg.guildId !== cfg.guildId) return false;
     if (msg.author?.bot || msg.webhookId || msg.system || msg.pinned) return false;
+    // The AI helper takes @mentions (it moves them into a private thread) and talks in its own threads.
+    if (cfg.ai && client.user && msg.mentions?.has?.(client.user, { ignoreEveryone: true, ignoreRoles: true, ignoreRepliedUser: true })) return false;
+    if (cfg.ai && msg.channel?.isThread?.() && isHelperThread(store, msg.channelId)) return false;
     const w = watched(msg);
     if (!w || msg.createdTimestamp < w.enabledAt) return false;
     const member = msg.member ?? (msg.guild ? await msg.guild.members.fetch(msg.author.id).catch(() => null) : null);
@@ -87,7 +91,10 @@ export const commandsOnly: ModuleFactory = ({ cfg, store, client }) => {
       client,
       userId,
       `👋 Your message in <#${channelId}> was removed: that channel is just for bot commands.\n` +
-        "Type **/** there to see them, like `/request` to ask for a movie or `/suggest` to share an idea. `/help` shows everything.",
+        "Type **/** there to see them, like `/request` to ask for a movie or `/suggest` to share an idea. `/help` shows everything." +
+        (cfg.ai && client.user
+          ? `\n\n🤖 Rather just ask in plain words? Use \`/ask\`, reply to me here, or start your message with <@${client.user.id}> and I'll answer in a private thread.`
+          : ""),
     );
     if (sent || noted.has(userId)) return;
     noted.set(userId, true);

@@ -4,8 +4,9 @@
  */
 
 /** bot + applications.commands with View Channels, Send Messages, Embed Links, Attach Files,
- *  Read Message History and Manage Roles. */
-export const INVITE_PERMISSIONS = "268561408"; // …plus Manage Messages (commands-only channels)
+ *  Read Message History, Manage Roles, Manage Messages (commands-only channels, and moving
+ *  @mentions into the AI helper's threads), Create Private Threads and Send Messages in Threads. */
+export const INVITE_PERMISSIONS = "343865945088";
 
 export function inviteUrl(applicationId: string): string {
   return `https://discord.com/oauth2/authorize?client_id=${applicationId}&scope=bot%20applications.commands&permissions=${INVITE_PERMISSIONS}`;

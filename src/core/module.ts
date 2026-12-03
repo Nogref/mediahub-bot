@@ -21,6 +21,8 @@ import type { Router } from "express";
 import type { EventEmitter } from "node:events";
 import type { Access, Gate } from "./access.js";
 import type { RoleDirectory } from "./roles.js";
+import type { TrackedRequest } from "./db.js";
+import type { RqTracker } from "../requests/store.js";
 
 export interface AppContext {
   cfg: Config;
@@ -32,6 +34,20 @@ export interface AppContext {
   access: Access;
   /** In-process events between modules, e.g. "settings-changed" after /setup links. */
   bus: EventEmitter;
+  /** Optional features offered by one module to another (set by the provider, read lazily). */
+  hooks: Hooks;
+}
+
+export interface FixOutcome {
+  fixed: boolean;
+  /** For the member when fixed, for the admins when not. */
+  summary: string;
+  waiting?: boolean;
+}
+
+export interface Hooks {
+  /** The AI helper: try to unstick a request whose tracker has been stuck for a day. */
+  stallFixer?: (r: TrackedRequest, t: RqTracker) => Promise<FixOutcome | undefined>;
 }
 
 interface CommandBase {
