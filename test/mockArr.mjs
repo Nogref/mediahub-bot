@@ -28,8 +28,8 @@ export function freshState() {
       { id: 3, title: "Future Film", year: 2027, tmdbId: 999, hasFile: false, monitored: true, isAvailable: false, digitalRelease: "2027-06-01T00:00:00Z" },
     ],
     series: [
-      { id: 5, title: "The Show", year: 2020, tvdbId: 77, statistics: { episodeFileCount: 2, episodeCount: 5 }, images: [] },
-      { id: 6, title: "Complete Show", year: 2019, tvdbId: 78, statistics: { episodeFileCount: 1, episodeCount: 1 }, images: [] },
+      { id: 5, title: "The Show", year: 2020, tvdbId: 77, tmdbId: 5000, monitored: true, status: "continuing", seasons: [{ seasonNumber: 1, monitored: true }, { seasonNumber: 2, monitored: true }], statistics: { episodeFileCount: 2, episodeCount: 5 }, images: [] },
+      { id: 6, title: "Complete Show", year: 2019, tvdbId: 78, tmdbId: 5001, monitored: true, status: "ended", seasons: [{ seasonNumber: 1, monitored: true }], statistics: { episodeFileCount: 1, episodeCount: 1 }, images: [] },
     ],
     episodes: [
       { id: 501, seriesId: 5, seasonNumber: 1, episodeNumber: 1, title: "Pilot", hasFile: true, episodeFileId: 51, airDateUtc: "2020-01-01T00:00:00Z" },
@@ -165,6 +165,31 @@ export async function startArrMock() {
       if (app === "radarr") return send(200, qp.movieId === "1" ? s.releases.movie : []);
       return send(200, qp.episodeId ? s.releases.episode : s.releases.season);
     }
+    // Paged lists with the related item included, as Radarr/Sonarr do with include*=true.
+    const withItems = (x) => ({
+      ...x,
+      ...(app === "radarr" && x.movieId ? { movie: s.movies.find((mv) => mv.id === x.movieId) } : {}),
+      ...(app === "sonarr" && x.seriesId ? { series: s.series.find((se) => se.id === x.seriesId) } : {}),
+      ...(app === "sonarr" && x.episodeId ? { episode: s.episodes.find((e) => e.id === x.episodeId) } : {}),
+    });
+    if (r === "/queue" && m === "GET") return send(200, { page: 1, totalRecords: s.queue.length, records: s.queue.filter((x) => x.app === app).map(withItems) });
+    if (r === "/history" && m === "GET") {
+      const mine = s.history.filter((h) => (app === "radarr" ? h.movieId : h.seriesId)).sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+      return send(200, { page: 1, records: mine.map(withItems) });
+    }
+    if (r === "/calendar") {
+      const from = Date.parse(qp.start);
+      const to = Date.parse(qp.end);
+      if (app === "sonarr") return send(200, s.episodes.filter((e) => Date.parse(e.airDateUtc) >= from && Date.parse(e.airDateUtc) <= to).map((e) => ({ ...e, series: s.series.find((se) => se.id === e.seriesId) })));
+      return send(200, s.movies.filter((mv) => ["inCinemas", "digitalRelease", "physicalRelease"].some((k) => mv[k] && Date.parse(mv[k]) >= from && Date.parse(mv[k]) <= to)));
+    }
+    if (r === "/movie/lookup") return send(200, s.movies.filter((mv) => mv.title.toLowerCase().includes(String(qp.term).toLowerCase())));
+    if (r === "/series/lookup") return send(200, s.series.filter((se) => se.title.toLowerCase().includes(String(qp.term).toLowerCase())));
+    if (/^\/series\/\d+$/.test(r) && m === "PUT") {
+      const i = s.series.findIndex((x) => x.id === Number(r.split("/")[2]));
+      s.series[i] = parsed;
+      return send(202, parsed);
+    }
     if (r === "/queue/details") {
       return send(200, s.queue.filter((x) => x.app === app && (!qp.movieId || x.movieId === Number(qp.movieId)) && (!qp.seriesId || x.seriesId === Number(qp.seriesId))));
     }
@@ -191,7 +216,10 @@ export async function startArrMock() {
       return send(202, {});
     }
     if (r === "/movie/editor" && m === "PUT") {
-      if (parsed.monitored !== undefined) s.monitored.push(...parsed.movieIds.map((id) => `m${id}`));
+      if (parsed.monitored !== undefined) {
+        s.monitored.push(...parsed.movieIds.map((id) => `m${id}`));
+        for (const mv of s.movies) if (parsed.movieIds.includes(mv.id)) mv.monitored = parsed.monitored;
+      }
       if (parsed.tags) s.tagged.push({ app, movieIds: parsed.movieIds, tags: parsed.tags, applyTags: parsed.applyTags });
       return send(202, {});
     }

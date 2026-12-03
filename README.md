@@ -271,6 +271,20 @@ A conversation is forgotten after `AI_IDLE_MINUTES` (30) of quiet, and its threa
 
 **It works through the bot's own commands.** With `AI_BOT_TOOLS_URL` set, the model's tools include every command the member can use (`/request`, `/requests`, `/redownload`, `/missing`, `/report`, `/status`…). When it uses one, the member sees exactly what the command shows, in the same conversation: ask for a show and the `/request` results card appears, the AI presses the right result for them (or lets them pick), and the card turns into the live tracker. In a DM, that card is the tracker. Permissions and limits are the same as typing the command: members can't run admin commands through the AI, and it can only press buttons the member was shown. `/setup`, `/suggest` (a form) and `/ask` aren't offered.
 
+**Radarr and Sonarr, built in.** The same connection gives the model the bot's own tools for looking after downloads, so you don't need a separate arr MCP server. They're built for an agent to find its way:
+
+| Tool | Who | What |
+|---|---|---|
+| `find_title` | everyone | Finds titles by name; each gets a **ref** like `movie/438631` or `show/1399` that every other tool takes |
+| `title_status` | everyone | Everything about one title: on Plex, who requested it, Radarr/Sonarr state (monitored, release dates, files, per-season counts), the download queue with stuck downloads flagged, recent history, a **diagnosis** in plain words, and **Next:** lines with the exact calls to make |
+| `downloads` · `upcoming` · `recent_activity` | everyone | The queue (progress, stuck ones), what's airing or coming out, and recent grabs/imports/failures |
+| `search_again` | everyone | Search now for a movie, a show's missing episodes, a season or one episode (members: once per title every 15 minutes) |
+| `retry_download` | everyone | For a stuck or failed download: remove it, block that release, search for another. Members can only retry downloads that are actually stuck |
+| `list_releases` · `grab_release` | 🔒 admins | Every copy the indexers have (best first, with why each would be skipped), then grab one by its short id |
+| `remove_download` · `set_monitored` | 🔒 admins | Remove a download (optionally block and search again); turn monitoring on or off for a movie, show or season |
+
+None of them can delete files. The automatic stall fixer uses them too, with the admin set, so it can pick a specific release when searching again isn't enough.
+
 **What it does.** Requests go through the bot (or Seerr), and the member gets the usual [DM tracker](#request-trackers-how-members-hear-about-their-requests). For "why isn't it here yet?", it looks in Seerr and then Radarr/Sonarr (queue, history, search) and fixes what it can. When a tracker is stuck for a day, the AI gets one go at fixing it before the admins hear about it (`AI_STALL_FIXES`). It doesn't use app names with members, and it knows the bot's commands so it can point to them. Admins get a version that can name the apps and do admin jobs.
 
 **Asking first.** The model is told to ask before anything big (replacing or deleting files, re-downloading something that's on Plex), and its yes/no questions get **Yes / No** buttons. For a guarantee that doesn't depend on the model, turn on Open WebUI's **Tool Permissions** (below): Open WebUI then pauses risky tool calls, and the bot shows **Go ahead / Don't** buttons. Only the person who asked, or an admin, can press them. Sending a new message instead counts as *Don't*.
@@ -298,7 +312,7 @@ A conversation is forgotten after `AI_IDLE_MINUTES` (30) of quiet, and its threa
    | `AI_BOT_TOOLS_URL` | Where Open WebUI reaches the bot, e.g. `http://mediahub-bot:8787`: turns on the bot's own commands as tools (step 5) |
    | `AI_BOT_TOOLS_KEY` | Optional key for those calls (one is made up if empty) |
 
-5. **The bot's own commands (recommended):** set `AI_BOT_TOOLS_URL` to the address Open WebUI reaches the bot at, e.g. `http://mediahub-bot:8787` (the `WEBHOOK_PORT`; both containers on the same Docker network). On startup the bot adds itself in Open WebUI as **mediahub-bot** (Admin Settings → Integrations), with a key and an `X-Chat-Id: {{CHAT_ID}}` header so it knows which conversation each call is for, and checks Open WebUI can reach it: the log says `ai: the bot's commands are added in Open WebUI…`. That needs the API key to be an admin's; otherwise the log says how to add it by hand. With this on, you can drop `overseerr_requests` from members' arr-mcp copy: the bot's `/request` is safer (it can't delete or decline anything).
+5. **The bot's own commands (recommended):** set `AI_BOT_TOOLS_URL` to the address Open WebUI reaches the bot at, e.g. `http://mediahub-bot:8787` (the `WEBHOOK_PORT`; both containers on the same Docker network). On startup the bot adds itself in Open WebUI as **mediahub-bot** (Admin Settings → Integrations), with a key and an `X-Chat-Id: {{CHAT_ID}}` header so it knows which conversation each call is for, and checks Open WebUI can reach it: the log says `ai: the bot's commands are added in Open WebUI…`. That needs the API key to be an admin's; otherwise the log says how to add it by hand. With this on, the bot's own Radarr/Sonarr tools (above) replace a separate arr MCP server: you can remove it from the model, and from `AI_MEMBER_TOOL_IDS`/`AI_ADMIN_TOOL_IDS`.
 6. **Discord:** re-open the invite link from [section 1](#1-discord-developer-portal-setup) so the bot gets *Create Private Threads* and *Send Messages in Threads*. Optionally turn on **Message Content Intent** (Developer Portal → Bot) so members don't have to @mention the bot in its threads. Admins see private threads if their role has Administrator or *Manage Threads*.
 
 On startup the log says `ai: connected to Open WebUI 0.13.x, model …` and lists the tool IDs, or explains what's wrong (wrong model ID, unreachable, no member tools).

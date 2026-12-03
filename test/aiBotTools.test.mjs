@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { startOpenWebUI } from "./mockOpenWebUI.mjs";
 import { startMock } from "./mockUpstream.mjs";
+import { startArrMock } from "./mockArr.mjs";
 import { fakeDiscord } from "./fakeDiscord.mjs";
 import { fakeConfig, fakeInteraction, json } from "./helpers.mjs";
 import { Store } from "../dist/core/db.js";
@@ -22,18 +23,24 @@ import { startServer } from "../dist/web/server.js";
 
 let owui;
 let up;
+let arr;
 const servers = [];
 before(async () => {
   owui = await startOpenWebUI();
   up = await startMock();
+  arr = await startArrMock();
   setDefaultTimeout(3000);
 });
 after(async () => {
   for (const s of servers) s.close();
   await owui.close();
   await up.close();
+  await arr.close();
 });
-beforeEach(() => owui.reset());
+beforeEach(() => {
+  owui.reset();
+  arr.reset();
+});
 
 const until = async (fn, ms = 4000) => {
   const end = Date.now() + ms;
@@ -45,9 +52,10 @@ const until = async (fn, ms = 4000) => {
   }
 };
 
-async function setup() {
+async function setup({ arrApps = false } = {}) {
   const cfg = fakeConfig({
     seerr: { url: `${up.base}/seerr`, apiKey: "k", attributeUsers: false },
+    ...(arrApps ? { radarr: { url: `${arr.base}/radarr`, apiKey: "rk" }, sonarr: { url: `${arr.base}/sonarr`, apiKey: "rk" } } : {}),
     ai: { url: owui.url, apiKey: "sk-test", model: "gpt-oss:120b", memberTools: [], adminTools: [], fixTools: [], timeoutSeconds: 5, maxParallel: 2, idleMinutes: 30, hourlyLimit: 0, stallFixes: true, botToolsUrl: "http://placeholder" },
   });
   const store = new Store(cfg.dataDir);
@@ -106,7 +114,7 @@ test("/mcp needs the key, answers JSON-RPC, and turns down the newer protocol's 
   assert.equal((await fetch(`${env.cfg.ai.botToolsUrl}/mcp`)).status, 405);
   const list = await (await rpc(env, [{ jsonrpc: "2.0", id: 3, method: "tools/list" }])).json();
   const names = list[0].result.tools.map((t) => t.name);
-  assert.deepEqual(names, ["request_movie", "request_series", "press_button", "suggest_values"]);
+  assert.deepEqual(names, ["request_movie", "request_series", "press_button", "suggest_values", "find_title", "title_status"]);
   const call = await (await rpc(env, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "requests", arguments: {} } }, { "x-chat-id": "not-ours" })).json();
   assert.equal(call.result.isError, true);
   assert.match(call.result.content[0].text, /only work while chatting with someone in Discord/);
@@ -171,3 +179,35 @@ test("members can't run admin commands through the AI, and can only press button
   assert.match(live(env, dm.id).at(-1).content, /That button isn't on anything shown in this conversation/);
   assert.equal(up.calls.slice(before).filter((c) => c.path === "/seerr/api/v1/request" && c.method === "POST").length, 0);
 });
+
+test("Radarr/Sonarr tools: members get the safe ones, admins all, the stall fixer just these", async () => {
+  const env = await setup({ arrApps: true });
+  const names = async (conv) => (await env.ai.botTools.list(conv)).map((t) => t.name);
+  const safe = ["find_title", "title_status", "downloads", "upcoming", "recent_activity", "search_again", "retry_download"];
+  const adminOnly = ["list_releases", "grab_release", "remove_download", "set_monitored"];
+  const member = await names({ ownerId: "u1", where: "dm" });
+  for (const n of safe) assert.ok(member.includes(n), n);
+  for (const n of adminOnly) assert.ok(!member.includes(n), n);
+  const admin = await names({ ownerId: "admin1", where: "dm" });
+  for (const n of [...safe, ...adminOnly]) assert.ok(admin.includes(n), n);
+  assert.deepEqual(await names({ ownerId: "u1", where: "fix" }), [...safe, ...adminOnly]);
+  const denied = await env.ai.botTools.call({ id: "x", ownerId: "u1", ownerName: "u1", where: "dm" }, "list_releases", { ref: "movie/949" });
+  assert.equal(denied.isError, true);
+  assert.match(denied.content[0].text, /list_releases is for admins/);
+});
+
+test("an agent can find its way: title_status → follow its Next step → check again", async () => {
+  const env = await setup({ arrApps: true });
+  arr.state.queue.push({ id: 900, app: "radarr", movieId: 2, downloadId: "D1", title: "Alien.1979.1080p-X", size: 100, sizeleft: 0, status: "completed", trackedDownloadState: "importBlocked", trackedDownloadStatus: "warning", statusMessages: [{ messages: ["No files found are eligible for import"] }] });
+  arr.state.findable.movies[2] = "Alien.1979.1080p-GOOD";
+  const dm = env.dmFor("u1");
+  env.client.emit("messageCreate", env.message("u1", "bot traverse movie/348", { channel: dm, guild: false }));
+  await until(() => live(env, dm.id).some((p) => p.content?.startsWith("Before:")));
+  const answer = live(env, dm.id).at(-1).content;
+  assert.match(answer, /^Before: The download is stuck: downloaded but can't be imported/);
+  assert.match(answer, /\| Did: retry_download \|/);
+  assert.match(answer, /\| After: It's downloading: 25%/);
+  assert.deepEqual(owui.state.mcpCalls.filter((c) => c.method === "tools/call").map((c) => c.params.name), ["title_status", "retry_download", "title_status"]);
+  assert.ok(arr.calls.some((c) => c.method === "DELETE" && c.path.endsWith("/queue/900") && c.query.blocklist === "true"));
+});
+

@@ -63,6 +63,8 @@ export function systemPrompt(o: { server: string; asker: Asker; where: Where; he
           "- When a command shows choices (like search results with buttons), press the right one with press_button if they already told you which (match the title and year); otherwise ask, or let them tap it.",
           "- For options that suggest values as you type (like a title), suggest_values gives the exact choices.",
           "- After a command has shown its result, don't repeat it: add at most one short line.",
+          "- Questions about a movie or show (is it coming, why isn't it here yet, is it downloading, when does it come out): find_title gives each title a ref (like movie/438631 or show/1399); title_status with that ref shows everything and ends with a Diagnosis and Next steps naming the exact tool calls. Follow them (search_again, retry_download, the missing command…), then run title_status again to check it worked before you answer. downloads, upcoming and recent_activity give the big picture.",
+          "- Tell them what you found and did in a sentence or two; don't paste tool output.",
         ]
       : []),
     `- Explain how the server works. If one of the bot's commands (listed below) does what they want, ${o.botTools ? "run it for them" : "you can mention it, but just do it yourself when you can"}.`,
@@ -97,12 +99,19 @@ export interface StuckRequest {
   queueStatus?: string;
   missing?: string;
   days: number;
+  /** The bot's ref for its own title tools, e.g. movie/438631. */
+  ref?: string;
 }
 
-export function fixPrompt(server: string, extra?: string): string {
+export function fixPrompt(server: string, extra?: string, botTools = false): string {
   return [
     `You fix stuck downloads for "${server}", a private Plex server. Nobody is watching: work on your own with your tools, then report back.`,
     "Stick to the one title you're given. Don't delete media files, don't change any settings, and don't touch anything else.",
+    ...(botTools
+      ? [
+          "Start with title_status on the ref you're given. Follow its Next steps: retry_download for a stuck download, search_again when nothing was found, or list_releases then grab_release to pick a good copy yourself (prefer ✅ acceptable ones with seeders). Afterwards run title_status again to confirm something is downloading before you report.",
+        ]
+      : []),
     "Finish with a last line in exactly one of these two forms:",
     "RESULT: fixed - <one short sentence for the person who asked for it: plain words, no app names>",
     "RESULT: not fixed - <one short sentence for the admins about what you found>",
@@ -119,6 +128,7 @@ export function fixRequestText(r: StuckRequest): string {
       : `Nothing has downloaded for it in the last 24 hours${r.missing ? ` (${r.missing})` : ""}.`;
   return [
     `A member asked for the ${what} **${r.label}** ${r.days} day(s) ago${ids ? ` (${ids})` : ""}. ${status}`,
+    ...(r.ref ? [`Its ref for title_status and the other title tools: ${r.ref}`] : []),
     r.kind === "movie" ? "Movies are in Radarr." : r.kind === "tv" ? "Shows are in Sonarr." : "Albums are in Lidarr.",
     "Look into it and try to get it moving: is it monitored, is it in the queue and what does the queue item say, what does the history show. Then do what makes sense: start a search, remove a stuck or failed download from the queue (blocklisting that release) and search again, or grab a suitable release from an interactive search.",
   ].join("\n");

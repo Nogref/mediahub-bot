@@ -214,7 +214,7 @@ export class AiHelper {
   }
 
   private systemFor(c: Conversation, asker: Asker): string {
-    if (c.where === "fix") return fixPrompt(this.d.serverName(), this.d.cfg.ai.instructions);
+    if (c.where === "fix") return fixPrompt(this.d.serverName(), this.d.cfg.ai.instructions, Boolean(this.d.cfg.ai.botToolsUrl));
     return systemPrompt({ server: this.d.serverName(), asker, where: c.where, help: this.d.help(), extra: this.d.cfg.ai.instructions, botTools: Boolean(this.d.cfg.ai.botToolsUrl) });
   }
 
@@ -226,9 +226,8 @@ export class AiHelper {
     const ai = this.d.cfg.ai;
     const model = this.d.modelTools?.() ?? [];
     const member = ai.memberTools.length ? ai.memberTools : model;
-    if (c.where === "fix") return ai.fixTools.length ? ai.fixTools : member;
-    const base = c.admin ? (ai.adminTools.length ? ai.adminTools : model.length ? model : member) : member;
-    // The bot's own commands, so what the AI does looks like the commands.
+    const base = c.where === "fix" ? (ai.fixTools.length ? ai.fixTools : member) : c.admin ? (ai.adminTools.length ? ai.adminTools : model.length ? model : member) : member;
+    // The bot's own commands and its Radarr/Sonarr tools (for the stall fixer, just the latter).
     const bot = `server:mcp:${BOT_TOOLS_ID}`;
     return ai.botToolsUrl && !base.includes(bot) ? [...base, bot] : base;
   }

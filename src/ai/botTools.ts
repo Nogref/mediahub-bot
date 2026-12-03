@@ -20,6 +20,7 @@ import type { CommandSpec, Registry } from "../core/registry.js";
 import type { Store } from "../core/db.js";
 import type { AiHelper, Conversation } from "./helper.js";
 import { VirtualAutocomplete, VirtualCommand, VirtualComponent, describeShown, type Shown, type VirtualDeps } from "./virtual.js";
+import { toolFailure, type ExtraTool } from "./arrTools.js";
 
 const BLOCKED = /^(ask|suggest|setup)( |$)/;
 const KEY_KV = "ai.botToolsKey";
@@ -92,6 +93,8 @@ export interface BotToolsDeps {
   helper: AiHelper;
   access: Access;
   key: string;
+  /** Tools that aren't slash commands (Radarr/Sonarr look-ups and fixes). */
+  extra?: ExtraTool[];
 }
 
 export class BotTools {
@@ -109,7 +112,17 @@ export class BotTools {
     return this.d.access.check({ member, memberPermissions: member.permissions } as never, spec.gate) === null;
   }
 
+  private isAdmin(member: GuildMember | null): boolean {
+    return Boolean(member) && this.d.access.check({ member, memberPermissions: member!.permissions } as never, "admin") === null;
+  }
+
+  private extras(admin: boolean): ToolDef[] {
+    return (this.d.extra ?? []).filter((t) => admin || !t.adminOnly).map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+  }
+
   async list(conv?: Conversation): Promise<ToolDef[]> {
+    // The automatic stall fixer has no conversation to show cards in: just the look-up/fix tools.
+    if (conv?.where === "fix") return this.extras(true);
     const registry = this.d.registry();
     if (!registry) return [];
     const member = conv ? await this.member(conv.ownerId) : null;
@@ -148,6 +161,7 @@ export class BotTools {
           required: ["command", "option", "text"],
         },
       },
+      ...this.extras(this.isAdmin(member)),
     );
     return tools;
   }
@@ -166,7 +180,20 @@ export class BotTools {
 
   async call(conv: Conversation | undefined, name: string, args: Record<string, unknown>): Promise<CallResult> {
     const fail = (text: string): CallResult => ({ content: [{ type: "text", text }], isError: true });
-    if (!conv || conv.where === "fix") return fail("The bot's tools only work while chatting with someone in Discord.");
+    if (!conv) return fail("The bot's tools only work while chatting with someone in Discord.");
+    const extra = this.d.extra?.find((t) => t.name === name);
+    if (extra) {
+      const admin = conv.where === "fix" || this.isAdmin(await this.member(conv.ownerId));
+      if (extra.adminOnly && !admin) return fail(`${name} is for admins. title_status shows what members can do next.`);
+      try {
+        const text = await extra.run(args, { admin, convId: conv.id, userId: conv.ownerId });
+        log.info(`ai: ${conv.where === "fix" ? "stall fixer" : conv.ownerName} used ${name}${Object.keys(args).length ? ` ${JSON.stringify(args).slice(0, 160)}` : ""}`);
+        return { content: [{ type: "text", text }] };
+      } catch (err) {
+        return fail(toolFailure(err));
+      }
+    }
+    if (conv.where === "fix") return fail("The stall fixer can only use the look-up and fix tools.");
     const registry = this.d.registry();
     const guild = this.d.guild();
     const post = this.d.helper.outletFor(conv.id)?.post;

@@ -62,6 +62,14 @@ export async function startOpenWebUI() {
       const button = /button id: (seerr:tv:\d+)/.exec(shown)?.[1];
       if (button) await botCall("press_button", { button });
       msg.content = button ? "Done, it's on its way." : "I couldn't find it.";
+    } else if (bot && t.startsWith("bot traverse ")) {
+      // What a good agent does: look, follow the first "Next:" step, look again.
+      const ref = text.slice("bot traverse ".length).trim();
+      const first = await botCall("title_status", { ref });
+      const step = /Next:\n• (\w+) (\{[^}]*\})/.exec(first);
+      if (step) await botCall(step[1], JSON.parse(step[2]));
+      const after = await botCall("title_status", { ref });
+      msg.content = `Before: ${/Diagnosis: (.*)/.exec(first)?.[1]} | Did: ${step?.[1] ?? "nothing"} | After: ${/Diagnosis: (.*)/.exec(after)?.[1]}`;
     } else if (bot && t.startsWith("bot run ")) {
       const [name, json] = text.slice("bot run ".length).split(/ (.*)/s);
       const shown = await botCall(name, json ? JSON.parse(json) : {});

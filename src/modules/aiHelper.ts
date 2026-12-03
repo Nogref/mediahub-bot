@@ -37,6 +37,8 @@ import { requestLabel } from "../requests/render.js";
 import { OpenWebUIClient, type TurnResult } from "../services/openwebui.js";
 import { AiHelper, BOT_TOOLS_ID, type Conversation, type Outlet } from "../ai/helper.js";
 import { BotTools, botToolsKey } from "../ai/botTools.js";
+import { arrTools } from "../ai/arrTools.js";
+import { buildAdapters } from "../redownload/arr.js";
 import type { Registry } from "../core/registry.js";
 import type { Payload, PostHandle } from "../ai/virtual.js";
 import { askPrompts } from "../ai/pointer.js";
@@ -157,7 +159,15 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       onTurn: (c, r, started) => void followRequests(c, r, started).catch((err) => log.debug(`ai: couldn't check for new requests: ${(err as Error).message}`)),
     });
     const toolsKey = botToolsKey(store, ai.botToolsKey);
-    const botTools = new BotTools({ client, guild, registry: getRegistry, helper, access: ctx.access, key: toolsKey });
+    const adapters = buildAdapters(cfg);
+    const extra = arrTools({
+      seerr: services.seerr,
+      radarr: adapters.radarr?.api,
+      sonarr: adapters.sonarr?.api,
+      store,
+      name: async (id) => (await guild()?.members.fetch(id).catch(() => null))?.displayName ?? "a member",
+    });
+    const botTools = new BotTools({ client, guild, registry: getRegistry, helper, access: ctx.access, key: toolsKey, extra });
 
     async function whoIs(userId: string): Promise<{ member: GuildMember | null; asker: Asker }> {
       const g = guild() ?? (await client.guilds.fetch(cfg.guildId).catch(() => undefined));
@@ -211,7 +221,19 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
           const { asker } = await whoIs(r.discordUserId);
           const logChannelId = cfg.channels.redownloadLog ?? cfg.channels.admin;
           return helper.fix(
-            { label: requestLabel(r), kind: r.kind, tmdbId: r.tmdbId, tvdbId: r.tvdbId, seerrRequestId: r.seerrRequestId, state: t.state === "downloading" ? "downloading" : "searching", progress: t.progress, queueStatus: t.queueStatus, missing, days },
+            {
+              label: requestLabel(r),
+              kind: r.kind,
+              tmdbId: r.tmdbId,
+              tvdbId: r.tvdbId,
+              seerrRequestId: r.seerrRequestId,
+              ref: ai.botToolsUrl && r.tmdbId && r.kind !== "album" ? `${r.kind === "movie" ? "movie" : "show"}/${r.tmdbId}` : undefined,
+              state: t.state === "downloading" ? "downloading" : "searching",
+              progress: t.progress,
+              queueStatus: t.queueStatus,
+              missing,
+              days,
+            },
             { requestId: r.id, userId: r.discordUserId, name: asker.name, logChannelId },
             async (conv, replies) => {
               const ch = logChannelId ? await client.channels.fetch(logChannelId).catch(() => null) : null;
