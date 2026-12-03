@@ -35,7 +35,10 @@ import type { HelpLine } from "../core/registry.js";
 import { RedownloadStore } from "../redownload/store.js";
 import { requestLabel } from "../requests/render.js";
 import { OpenWebUIClient, type TurnResult } from "../services/openwebui.js";
-import { AiHelper, type Conversation, type Outlet } from "../ai/helper.js";
+import { AiHelper, BOT_TOOLS_ID, type Conversation, type Outlet } from "../ai/helper.js";
+import { BotTools, botToolsKey } from "../ai/botTools.js";
+import type { Registry } from "../core/registry.js";
+import type { Payload, PostHandle } from "../ai/virtual.js";
 import { askPrompts } from "../ai/pointer.js";
 import type { Reply } from "../ai/format.js";
 import { parseFix, type Asker } from "../ai/prompt.js";
@@ -73,6 +76,10 @@ function channelOutlet(channel: SendableChannels, ping?: string): Outlet {
       if (status) await status.edit({ content: text }).catch(() => undefined);
       else status = await channel.send({ content: text, allowedMentions: NO_PINGS }).catch(() => undefined);
     },
+    async post(p: Payload): Promise<PostHandle> {
+      const m = await channel.send(p as never);
+      return { id: m.id, edit: async (e) => void (await m.edit(e as never)), delete: async () => void (await m.delete()) };
+    },
     async reply(replies) {
       if (typing) clearInterval(typing);
       await status?.delete().catch(() => undefined);
@@ -90,24 +97,43 @@ function channelOutlet(channel: SendableChannels, ping?: string): Outlet {
  * answers underneath it.
  */
 function interactionOutlet(i: RepliableInteraction | MessageComponentInteraction, mode: "reply" | "followup"): Outlet {
-  let msgId: string | undefined;
-  const put = async (r: Reply) => {
-    const payload = { content: r.content, components: r.components ?? [], allowedMentions: NO_PINGS };
-    if (mode === "reply") return void (await i.editReply(payload));
-    if (msgId) return void (await i.webhook.editMessage(msgId, payload));
-    msgId = (await i.followUp({ ...payload, flags: MessageFlags.Ephemeral })).id;
+  // The "slot" is the deferred reply (or our first follow-up): it shows "Thinking…" until a
+  // command's card takes it over; everything after that is a new message underneath.
+  let slotId: string | undefined;
+  let slotTaken = false;
+  let posted = false;
+  const slot = async (payload: Payload) => {
+    if (mode === "reply") return void (await i.editReply(payload as never));
+    if (slotId) return void (await i.webhook.editMessage(slotId, payload as never));
+    slotId = (await i.followUp({ ...(payload as object), flags: MessageFlags.Ephemeral } as never)).id;
   };
+  const follow = async (payload: Payload) => (await i.followUp({ ...(payload as object), flags: MessageFlags.Ephemeral } as never)).id;
+  const asPayload = (r: Reply): Payload => ({ content: r.content, components: r.components ?? [], embeds: [], allowedMentions: NO_PINGS });
   return {
-    progress: (text) => put({ content: text }).catch(() => undefined),
+    progress: async (text) => {
+      if (!slotTaken) await slot({ content: text, components: [], embeds: [] }).catch(() => undefined);
+    },
+    async post(p) {
+      posted = true;
+      if (!slotTaken) {
+        slotTaken = true;
+        await slot({ content: "", embeds: [], components: [], ...p });
+        return { id: slotId ?? "@original", edit: (e) => slot(e) };
+      }
+      const id = await follow(p);
+      return { id, edit: async (e) => void (await i.webhook.editMessage(id, e as never)) };
+    },
     async reply(replies) {
       const [first, ...rest] = replies;
-      await put(first!).catch((err) => log.warn(`ai: couldn't post an answer: ${(err as Error).message}`));
-      for (const r of rest) await i.followUp({ content: r.content, components: r.components ?? [], allowedMentions: NO_PINGS, flags: MessageFlags.Ephemeral }).catch(() => undefined);
+      // After a command's card, the answer goes underneath it rather than replacing it.
+      if (posted) await follow(asPayload(first!)).catch((err) => log.warn(`ai: couldn't post an answer: ${(err as Error).message}`));
+      else await slot(asPayload(first!)).catch((err) => log.warn(`ai: couldn't post an answer: ${(err as Error).message}`));
+      for (const r of rest) await follow(asPayload(r)).catch(() => undefined);
     },
   };
 }
 
-export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
+export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Registry | undefined = () => undefined): ModuleFactory {
   return (ctx) => {
     const { cfg, store, client, services, bus } = ctx;
     if (!cfg.ai) return null;
@@ -130,6 +156,8 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
       modelTools: () => modelTools,
       onTurn: (c, r, started) => void followRequests(c, r, started).catch((err) => log.debug(`ai: couldn't check for new requests: ${(err as Error).message}`)),
     });
+    const toolsKey = botToolsKey(store, ai.botToolsKey);
+    const botTools = new BotTools({ client, guild, registry: getRegistry, helper, access: ctx.access, key: toolsKey });
 
     async function whoIs(userId: string): Promise<{ member: GuildMember | null; asker: Asker }> {
       const g = guild() ?? (await client.guilds.fetch(cfg.guildId).catch(() => undefined));
@@ -162,7 +190,7 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
       const seerr = services.seerr;
       if (!seerr || c.where === "fix") return;
       // Only the request tools' own arguments and results: search results list lots of IDs.
-      const made = r.calls.filter((x) => x.status === "completed" && /request/i.test(x.name));
+      const made = r.calls.filter((x) => x.status === "completed" && /request/i.test(x.name) && !x.name.startsWith(`${BOT_TOOLS_ID}_`));
       if (!made.length) return;
       const numbers = new Set((made.map((x) => `${x.args} ${x.output ?? ""}`).join(" ").match(/\d+/g) ?? []).map(Number));
       for (const req of await seerr.recentRequests(20)) {
@@ -343,9 +371,26 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
     async function sweep() {
       void refreshModelTools().catch(() => undefined);
       for (const c of helper.expire()) {
+        botTools.forget(c.id);
         if (c.where !== "thread" || !c.channelId) continue;
         const ch = await client.channels.fetch(c.channelId).catch(() => null);
         if (ch?.isThread() && !ch.archived) await ch.setArchived(true, "Conversation ended").catch(() => undefined);
+      }
+    }
+
+    /** Adds (or updates) the bot's own tools in Open WebUI, then checks Open WebUI can reach them. */
+    async function registerBotTools() {
+      if (!ai.botToolsUrl) return;
+      try {
+        const what = await owui.registerToolServer({ id: BOT_TOOLS_ID, name: "MediaHub bot", url: `${ai.botToolsUrl}/mcp`, key: toolsKey });
+        const check = await owui.verifyToolServer(BOT_TOOLS_ID).catch((err: Error) => err.message);
+        if (check === true) log.info(`ai: the bot's commands are ${what === "unchanged" ? "" : `${what} `}in Open WebUI as "${BOT_TOOLS_ID}" and it can reach them at ${ai.botToolsUrl}/mcp`);
+        else log.warn(`ai: the bot's commands are ${what} in Open WebUI, but Open WebUI couldn't reach ${ai.botToolsUrl}/mcp (${check}). AI_BOT_TOOLS_URL must be the address Open WebUI uses to reach this container, e.g. http://mediahub-bot:8787.`);
+      } catch (err) {
+        log.warn(
+          `ai: couldn't add the bot's commands to Open WebUI (${(err as Error).message}). The API key needs an admin account, or add it by hand: Admin Settings → Integrations → +, ` +
+            `type MCP (Streamable HTTP), URL ${ai.botToolsUrl}/mcp, auth Bearer with AI_BOT_TOOLS_KEY, ID ${BOT_TOOLS_ID}, headers {"X-Chat-Id": "{{CHAT_ID}}"}.`,
+        );
       }
     }
 
@@ -365,6 +410,7 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
           `ai: connected to Open WebUI ${version ?? ""}, model ${ai.model} (its own tools: ${list(modelTools)}); ` +
             `members get: ${list(member)}${ai.memberTools.length ? "" : " (the model's)"}; admins get: ${list(admin)}${ai.adminTools.length ? "" : modelTools.length ? " (the model's)" : ""}`,
         );
+        await registerBotTools();
         if (!member.length) log.warn(`ai: members have no tools, so the AI can only chat. Attach tools to ${ai.model} in Open WebUI (Workspace → Models), or set AI_MEMBER_TOOL_IDS.`);
         else if (!ai.memberTools.length && modelTools.length) log.info("ai: members use the model's own tools. To give them safer copies than admins get, set AI_MEMBER_TOOL_IDS.");
       } catch (err) {
@@ -374,11 +420,13 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
 
     client.on(Events.MessageCreate, (m) => void onMessage(m).catch((err) => log.warn(`ai: message handling failed: ${(err as Error).message}`)));
 
-    const mod: BotModule & { sweep: typeof sweep; helper: AiHelper } = {
+    const mod: BotModule & { sweep: typeof sweep; helper: AiHelper; botTools: BotTools } = {
       // exposed for tests
       sweep,
       helper,
+      botTools,
       name: "ai-helper",
+      routes: ai.botToolsUrl ? (router) => botTools.routes(router) : undefined,
       commands: [
         {
           name: "ask",

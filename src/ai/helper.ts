@@ -14,6 +14,7 @@ import type { HelpLine } from "../core/registry.js";
 import type { OpenWebUIClient, ToolCall, TurnResult } from "../services/openwebui.js";
 import { offlineReply } from "./fallback.js";
 import { renderAnswer, serverIds, type Reply } from "./format.js";
+import type { Poster } from "./virtual.js";
 import { fixPrompt, fixRequestText, parseFix, systemPrompt, type Asker, type StuckRequest, type Where } from "./prompt.js";
 
 export interface Conversation {
@@ -42,7 +43,12 @@ export interface Outlet {
   progress(text: string): Promise<void>;
   /** The answer. */
   reply(replies: Reply[]): Promise<void>;
+  /** A bot command's own message (cards, buttons, trackers), shown while the AI is still working. */
+  post?: Poster;
 }
+
+/** The Open WebUI ID the bot's own tools are registered under. */
+export const BOT_TOOLS_ID = "mediahub-bot";
 
 export type { FixOutcome } from "../core/module.js";
 import type { FixOutcome } from "../core/module.js";
@@ -69,6 +75,8 @@ export function isHelperThread(store: Store, channelId: string): boolean {
 
 export class AiHelper {
   private readonly chains = new Map<string, Promise<unknown>>();
+  /** Where each running turn shows things (the bot's tools post here mid-turn). */
+  private readonly outlets = new Map<string, Outlet>();
   private running = 0;
   private readonly waiting: Array<() => void> = [];
   private readonly recent = new Map<string, number[]>();
@@ -95,6 +103,16 @@ export class AiHelper {
 
   byId(id: string): Conversation | undefined {
     return this.all()[id];
+  }
+
+  /** The conversation an Open WebUI chat belongs to (the bot's tools get the chat ID in a header). */
+  byChatId(chatId: string): Conversation | undefined {
+    return Object.values(this.all()).find((c) => c.chatId === chatId);
+  }
+
+  /** Where the running turn of this conversation shows things, if one is running. */
+  outletFor(convId: string): Outlet | undefined {
+    return this.outlets.get(convId);
   }
 
   /** The latest saved copy (an earlier turn may have moved it on since it was loaded). */
@@ -179,9 +197,11 @@ export class AiHelper {
           await new Promise<void>((r) => this.waiting.push(r));
         }
         this.running++;
+        if (out) this.outlets.set(c.id, out);
         try {
           return await fn();
         } finally {
+          if (this.outlets.get(c.id) === out) this.outlets.delete(c.id);
           this.running--;
           this.waiting.shift()?.();
         }
@@ -195,7 +215,7 @@ export class AiHelper {
 
   private systemFor(c: Conversation, asker: Asker): string {
     if (c.where === "fix") return fixPrompt(this.d.serverName(), this.d.cfg.ai.instructions);
-    return systemPrompt({ server: this.d.serverName(), asker, where: c.where, help: this.d.help(), extra: this.d.cfg.ai.instructions });
+    return systemPrompt({ server: this.d.serverName(), asker, where: c.where, help: this.d.help(), extra: this.d.cfg.ai.instructions, botTools: Boolean(this.d.cfg.ai.botToolsUrl) });
   }
 
   /**
@@ -207,8 +227,10 @@ export class AiHelper {
     const model = this.d.modelTools?.() ?? [];
     const member = ai.memberTools.length ? ai.memberTools : model;
     if (c.where === "fix") return ai.fixTools.length ? ai.fixTools : member;
-    if (c.admin) return ai.adminTools.length ? ai.adminTools : model.length ? model : member;
-    return member;
+    const base = c.admin ? (ai.adminTools.length ? ai.adminTools : model.length ? model : member) : member;
+    // The bot's own commands, so what the AI does looks like the commands.
+    const bot = `server:mcp:${BOT_TOOLS_ID}`;
+    return ai.botToolsUrl && !base.includes(bot) ? [...base, bot] : base;
   }
 
   private title(c: Conversation, text: string): string {
@@ -219,7 +241,12 @@ export class AiHelper {
   private async runTurn(c: Conversation, text: string, asker?: Asker, titleText = text): Promise<TurnResult> {
     // The system prompt is fixed for the conversation (it's saved with the chat).
     c.system ??= this.systemFor(c, asker ?? { id: c.ownerId, name: c.ownerName, isAdmin: c.admin });
-    const opts = { title: this.title(c, titleText), system: c.system, text, toolIds: this.toolsFor(c), timeoutMs: this.d.cfg.ai.timeoutSeconds * 1000 };
+    // The bot's own tools find the conversation by chat ID while the reply is still running.
+    const onChat = (chatId: string) => {
+      c.chatId = chatId;
+      this.save(c);
+    };
+    const opts = { title: this.title(c, titleText), system: c.system, text, toolIds: this.toolsFor(c), timeoutMs: this.d.cfg.ai.timeoutSeconds * 1000, onChat };
     try {
       return await this.d.owui.turn({ ...opts, chatId: c.chatId, parentId: c.lastMessageId });
     } catch (err) {

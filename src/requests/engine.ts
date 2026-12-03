@@ -111,6 +111,18 @@ export class RequestEngine {
     }
     t.nextCheckAt = now + (EVERY[t.state] ?? 3 * MIN);
     this.d.tstore.save(t);
+    // Asked through the AI helper in their DMs: the card it's showing there becomes the tracker.
+    const home = (opts.reply as { trackerHome?: () => { channelId: string; messageId: string } | undefined } | undefined)?.trackerHome?.();
+    if (home && opts.reply) {
+      t.dmChannelId = home.channelId;
+      t.dmMessageId = home.messageId;
+      t.intro = `✅ Requested! This card keeps you posted until it's ready.${note}`;
+      this.d.tstore.save(t);
+      this.shown.set(r.id, signature(t));
+      await opts.reply.editReply({ ...trackerPayload(r, t), content: t.intro }).catch(() => undefined);
+      if (t.state === "declined") await this.finish(r, t);
+      return t;
+    }
     let dmOk = false;
     try {
       const user = await this.d.client.users.fetch(r.discordUserId);

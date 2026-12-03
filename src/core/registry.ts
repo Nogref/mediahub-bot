@@ -12,6 +12,7 @@ import {
   type Interaction,
   type MessageComponentInteraction,
   type ModalSubmitInteraction,
+  type APIApplicationCommandBasicOption,
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from "discord.js";
 import type { Config } from "../config.js";
@@ -44,6 +45,15 @@ function handlerKey(i: { commandName: string; options: { getSubcommandGroup(requ
   return [i.commandName, i.options.getSubcommandGroup(false), i.options.getSubcommand(false)].filter(Boolean).join(" ");
 }
 
+/** One runnable command (or subcommand) with its option schema, for the AI helper's tools. */
+export interface CommandSpec {
+  /** "request movie" */
+  key: string;
+  description: string;
+  gate?: Gate;
+  options: APIApplicationCommandBasicOption[];
+}
+
 export interface RegistrationStatus {
   ok: boolean;
   count?: number;
@@ -60,6 +70,7 @@ export class Registry {
   private modals = new Map<string, (i: ModalSubmitInteraction) => Promise<void>>();
   private json: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [];
   readonly help: HelpLine[] = [];
+  readonly specs: CommandSpec[] = [];
 
   constructor(
     private readonly modules: BotModule[],
@@ -77,9 +88,11 @@ export class Registry {
         const b = new SlashCommandBuilder().setName(c.name).setDescription(c.description);
         c.build?.(b);
         if (gateOf(c) === "admin") hideFromMembers(b);
-        this.json.push(b.toJSON());
+        const json = b.toJSON();
+        this.json.push(json);
         this.handlers.set(c.name, c);
         this.help.push({ usage: `/${c.name}`, description: c.description, gate: gateOf(c) });
+        this.specs.push({ key: c.name, description: c.description, gate: gateOf(c), options: (json.options ?? []) as APIApplicationCommandBasicOption[] });
       }
       for (const s of m.subcommands ?? []) {
         const p = parents.get(s.parent) ?? { description: s.parentDescription, subs: [] };
@@ -109,6 +122,7 @@ export class Registry {
         b.addSubcommand((sb) => {
           sb.setName(s.name).setDescription(s.description);
           s.build?.(sb);
+          this.specs.push({ key: `${name} ${s.name}`, description: s.description, gate: gateOf(s), options: (sb.toJSON().options ?? []) as APIApplicationCommandBasicOption[] });
           return sb;
         });
         this.handlers.set(`${name} ${s.name}`, s);
@@ -121,6 +135,7 @@ export class Registry {
             gb.addSubcommand((sb) => {
               sb.setName(s.name).setDescription(s.description);
               s.build?.(sb);
+              this.specs.push({ key: `${name} ${gname} ${s.name}`, description: s.description, gate: gateOf(s), options: (sb.toJSON().options ?? []) as APIApplicationCommandBasicOption[] });
               return sb;
             });
             this.handlers.set(`${name} ${gname} ${s.name}`, s);

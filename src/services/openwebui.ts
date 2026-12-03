@@ -117,7 +117,17 @@ export class OpenWebUIClient {
    * One turn: sends `text` and waits for Open WebUI to finish the reply
    * (tools included). Starts a new chat when `chatId` is undefined.
    */
-  async turn(opts: { chatId?: string; parentId?: string; title: string; system: string; text: string; toolIds: string[]; timeoutMs: number }): Promise<TurnResult> {
+  async turn(opts: {
+    chatId?: string;
+    parentId?: string;
+    title: string;
+    system: string;
+    text: string;
+    toolIds: string[];
+    timeoutMs: number;
+    /** Called with a new chat's ID before the reply starts (tools may need it mid-reply). */
+    onChat?: (chatId: string) => void;
+  }): Promise<TurnResult> {
     const model = this.cfg.model;
     const userId = randomUUID();
     const messageId = randomUUID();
@@ -147,6 +157,7 @@ export class OpenWebUIClient {
         },
       });
       chatId = created.id;
+      opts.onChat?.(chatId);
       // Open WebUI names new chats after the first message; put the member's name back.
       await this.setTitle(chatId, opts.title).catch(() => undefined);
     }
@@ -211,6 +222,51 @@ export class OpenWebUIClient {
         throw new ApiError(this.name, "timeout", `${this.name} took too long to answer`);
       }
       await sleep(1500);
+    }
+  }
+
+  /**
+   * Adds or updates an MCP tool server in Admin Settings → Integrations (needs an admin
+   * key). Sends the chat's ID along with every call, so the server knows which chat it's for.
+   */
+  async registerToolServer(t: { id: string; name: string; url: string; key: string }): Promise<"added" | "updated" | "unchanged"> {
+    type Conn = Record<string, unknown> & { type?: string; info?: Record<string, unknown>; config?: Record<string, unknown> };
+    const cur = await this.call<{ TOOL_SERVER_CONNECTIONS?: Conn[] }>("/api/v1/configs/tool_servers", { timeoutMs: 15_000 });
+    const list = cur.TOOL_SERVER_CONNECTIONS ?? [];
+    const at = list.findIndex((c) => c.type === "mcp" && c.info?.id === t.id);
+    const prev = at >= 0 ? list[at] : undefined;
+    const want: Conn = {
+      ...(prev ?? {}),
+      type: "mcp",
+      url: t.url,
+      path: "",
+      auth_type: "bearer",
+      key: t.key,
+      headers: { "X-Chat-Id": "{{CHAT_ID}}" },
+      config: { ...(prev?.config ?? {}), enable: true, function_name_filter_list: prev?.config?.function_name_filter_list ?? "" },
+      info: { ...(prev?.info ?? {}), id: t.id, name: t.name, description: "The Discord bot's own commands, for its AI helper" },
+    };
+    if (prev && JSON.stringify(prev) === JSON.stringify(want)) return "unchanged";
+    const next = at >= 0 ? list.map((c, k) => (k === at ? want : c)) : [...list, want];
+    await this.call("/api/v1/configs/tool_servers", { method: "POST", body: { TOOL_SERVER_CONNECTIONS: next }, timeoutMs: 15_000 });
+    this.registered = want;
+    return prev ? "updated" : "added";
+  }
+  private registered?: Record<string, unknown>;
+
+  /** Asks Open WebUI to connect to a registered tool server: true, or the reason it couldn't. */
+  async verifyToolServer(id: string): Promise<true | string> {
+    let conn = this.registered;
+    if (!conn || (conn.info as Record<string, unknown> | undefined)?.id !== id) {
+      const cur = await this.call<{ TOOL_SERVER_CONNECTIONS?: Array<Record<string, unknown>> }>("/api/v1/configs/tool_servers", { timeoutMs: 15_000 });
+      conn = (cur.TOOL_SERVER_CONNECTIONS ?? []).find((c) => (c.info as Record<string, unknown> | undefined)?.id === id);
+    }
+    if (!conn) return "it isn't registered";
+    try {
+      await this.call("/api/v1/configs/tool_servers/verify", { method: "POST", body: conn, timeoutMs: 30_000 });
+      return true;
+    } catch (err) {
+      return err instanceof ApiError && err.body && typeof err.body === "object" && "detail" in err.body ? String((err.body as { detail: unknown }).detail) : (err as Error).message;
     }
   }
 

@@ -269,7 +269,9 @@ For members who don't know (or don't want) the commands: they ask in plain words
 
 A conversation is forgotten after `AI_IDLE_MINUTES` (30) of quiet, and its thread is archived (the member and admins can still find it). Members are limited to `AI_HOURLY_LIMIT` (30) messages an hour; admins aren't.
 
-**What it does.** Requests go through Seerr, and the member gets the usual [DM tracker](#request-trackers-how-members-hear-about-their-requests). For "why isn't it here yet?", it looks in Seerr and then Radarr/Sonarr (queue, history, search) and fixes what it can. When a tracker is stuck for a day, the AI gets one go at fixing it before the admins hear about it (`AI_STALL_FIXES`). It doesn't use app names with members, and it knows the bot's commands so it can point to them. Admins get a version that can name the apps and do admin jobs.
+**It works through the bot's own commands.** With `AI_BOT_TOOLS_URL` set, the model's tools include every command the member can use (`/request`, `/requests`, `/redownload`, `/missing`, `/report`, `/status`…). When it uses one, the member sees exactly what the command shows, in the same conversation: ask for a show and the `/request` results card appears, the AI presses the right result for them (or lets them pick), and the card turns into the live tracker. In a DM, that card is the tracker. Permissions and limits are the same as typing the command: members can't run admin commands through the AI, and it can only press buttons the member was shown. `/setup`, `/suggest` (a form) and `/ask` aren't offered.
+
+**What it does.** Requests go through the bot (or Seerr), and the member gets the usual [DM tracker](#request-trackers-how-members-hear-about-their-requests). For "why isn't it here yet?", it looks in Seerr and then Radarr/Sonarr (queue, history, search) and fixes what it can. When a tracker is stuck for a day, the AI gets one go at fixing it before the admins hear about it (`AI_STALL_FIXES`). It doesn't use app names with members, and it knows the bot's commands so it can point to them. Admins get a version that can name the apps and do admin jobs.
 
 **Asking first.** The model is told to ask before anything big (replacing or deleting files, re-downloading something that's on Plex), and its yes/no questions get **Yes / No** buttons. For a guarantee that doesn't depend on the model, turn on Open WebUI's **Tool Permissions** (below): Open WebUI then pauses risky tool calls, and the bot shows **Go ahead / Don't** buttons. Only the person who asked, or an admin, can press them. Sending a new message instead counts as *Don't*.
 
@@ -293,8 +295,11 @@ A conversation is forgotten after `AI_IDLE_MINUTES` (30) of quiet, and its threa
    | `AI_FIX_TOOL_IDS` | Optional: tools for automatic stuck-request fixes (default: the members') |
    | `AI_STALL_FIXES` · `AI_IDLE_MINUTES` · `AI_HOURLY_LIMIT` · `AI_MAX_PARALLEL` · `AI_TIMEOUT_SECONDS` | See `.env.example` |
    | `AI_INSTRUCTIONS` | Optional house rules added to the bot's instructions |
+   | `AI_BOT_TOOLS_URL` | Where Open WebUI reaches the bot, e.g. `http://mediahub-bot:8787`: turns on the bot's own commands as tools (step 5) |
+   | `AI_BOT_TOOLS_KEY` | Optional key for those calls (one is made up if empty) |
 
-5. **Discord:** re-open the invite link from [section 1](#1-discord-developer-portal-setup) so the bot gets *Create Private Threads* and *Send Messages in Threads*. Optionally turn on **Message Content Intent** (Developer Portal → Bot) so members don't have to @mention the bot in its threads. Admins see private threads if their role has Administrator or *Manage Threads*.
+5. **The bot's own commands (recommended):** set `AI_BOT_TOOLS_URL` to the address Open WebUI reaches the bot at, e.g. `http://mediahub-bot:8787` (the `WEBHOOK_PORT`; both containers on the same Docker network). On startup the bot adds itself in Open WebUI as **mediahub-bot** (Admin Settings → Integrations), with a key and an `X-Chat-Id: {{CHAT_ID}}` header so it knows which conversation each call is for, and checks Open WebUI can reach it: the log says `ai: the bot's commands are added in Open WebUI…`. That needs the API key to be an admin's; otherwise the log says how to add it by hand. With this on, you can drop `overseerr_requests` from members' arr-mcp copy: the bot's `/request` is safer (it can't delete or decline anything).
+6. **Discord:** re-open the invite link from [section 1](#1-discord-developer-portal-setup) so the bot gets *Create Private Threads* and *Send Messages in Threads*. Optionally turn on **Message Content Intent** (Developer Portal → Bot) so members don't have to @mention the bot in its threads. Admins see private threads if their role has Administrator or *Manage Threads*.
 
 On startup the log says `ai: connected to Open WebUI 0.13.x, model …` and lists the tool IDs, or explains what's wrong (wrong model ID, unreachable, no member tools).
 
@@ -537,7 +542,8 @@ src/
                         access gates, ping roles, Discord-side settings, live messages
   services/             one thin API client per service
   modules/              one file per feature (see table above)
-  ai/                   AI helper: conversations and turns, instructions, Discord formatting
+  ai/                   AI helper: conversations and turns, instructions, Discord formatting,
+                        the bot's commands as MCP tools (botTools.ts, virtual.ts)
   redownload/           /redownload: app adapters, release picking, limits, the job state machine
   notify/               event types, batching notifier, embed rendering
   webhooks/             one payload parser per sender
@@ -569,6 +575,7 @@ docker-entrypoint.sh    fixes /data ownership for PUID:PGID, then drops root
 | The AI helper says it's offline | Check the log line starting `ai:`. Usual causes: `OPENWEBUI_URL` uses localhost (use the container name or host IP), the API key is wrong or API keys aren't allowed, or `OPENWEBUI_MODEL` isn't one of the IDs it lists |
 | The AI only chats, never looks anything up | The startup log says which tools members and admins get. Attach tools to the model in Workspace → Models (or set `AI_MEMBER_TOOL_IDS` to IDs from Admin Settings → Integrations). The model also needs native function calling (Open WebUI's default) |
 | @mentions get answered by DM instead of a thread | The bot can't make private threads in that channel: give it *Create Private Threads* and *Send Messages in Threads* (or re-open the invite link) |
+| The AI doesn't post the bot's cards, it just talks | Check the startup log for `ai: the bot's commands are…`. If Open WebUI couldn't reach the bot, `AI_BOT_TOOLS_URL` is wrong: it must be the address *Open WebUI's container* uses (container name on a shared network, or the Unraid IP and port), not localhost |
 | Members have to @mention the bot in its threads | Turn on Message Content Intent in the Developer Portal → Bot, then restart the bot |
 
 ## Not used

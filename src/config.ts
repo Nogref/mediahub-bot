@@ -89,6 +89,13 @@ export interface AiConfig extends KeyedServiceConfig {
   stallFixes: boolean;
   /** Extra instructions added to the bot's own (e.g. house rules). */
   instructions?: string;
+  /**
+   * The bot's own commands as tools for the model (an MCP server at /mcp). The address Open
+   * WebUI reaches the bot at, e.g. http://mediahub-bot:8787; the bot registers itself there.
+   */
+  botToolsUrl?: string;
+  /** Bearer key for /mcp (generated and remembered when not set). */
+  botToolsKey?: string;
 }
 
 function env(name: string): string | undefined {
@@ -248,6 +255,8 @@ export function loadConfig(): Config {
           hourlyLimit: num("AI_HOURLY_LIMIT", 30, 0),
           stallFixes: bool("AI_STALL_FIXES", true),
           instructions: env("AI_INSTRUCTIONS"),
+          botToolsUrl: url("AI_BOT_TOOLS_URL"),
+          botToolsKey: env("AI_BOT_TOOLS_KEY"),
         }
       : undefined;
 

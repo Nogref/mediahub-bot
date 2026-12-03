@@ -47,7 +47,7 @@ async function main() {
   const ctx: AppContext = { cfg, store, client, services, notifier, roles, access, bus: new EventEmitter(), hooks: {} };
 
   let registry: Registry | undefined;
-  const factories = [...moduleFactories, aiHelperModule(() => registry?.help ?? []), helpModule(() => registry?.help ?? [])];
+  const factories = [...moduleFactories, aiHelperModule(() => registry?.help ?? [], () => registry), helpModule(() => registry?.help ?? [])];
   const modules: BotModule[] = [];
   for (const f of factories) {
     try {

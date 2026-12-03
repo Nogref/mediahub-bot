@@ -31,7 +31,7 @@ function commandList(help: HelpLine[], isAdmin: boolean): string {
     .join("\n");
 }
 
-export function systemPrompt(o: { server: string; asker: Asker; where: Where; help: HelpLine[]; extra?: string; now?: Date }): string {
+export function systemPrompt(o: { server: string; asker: Asker; where: Where; help: HelpLine[]; extra?: string; now?: Date; botTools?: boolean }): string {
   const a = o.asker;
   const who = [
     `${a.name} (Discord ID ${a.id})${a.isAdmin ? ", one of the server admins" : ""}.`,
@@ -57,11 +57,23 @@ export function systemPrompt(o: { server: string; asker: Asker; where: Where; he
     "- Don't @mention anyone, and only share links that a tool gave you.",
     "",
     "What you can do:",
-    "- Explain how the server works. If one of the bot's commands (listed below) does what they want, you can mention it, but just do it yourself when you can.",
+    ...(o.botTools
+      ? [
+          "- You are the bot. Your tools named after its commands (request_movie, request_series, request_album, requests, redownload_start, missing, report, status…) run that command for this person, and they see the bot's usual reply in Discord straight away: the same cards, buttons and live trackers as if they'd typed it. Use them first whenever one fits. Use your other tools to look things up.",
+          "- When a command shows choices (like search results with buttons), press the right one with press_button if they already told you which (match the title and year); otherwise ask, or let them tap it.",
+          "- For options that suggest values as you type (like a title), suggest_values gives the exact choices.",
+          "- After a command has shown its result, don't repeat it: add at most one short line.",
+        ]
+      : []),
+    `- Explain how the server works. If one of the bot's commands (listed below) does what they want, ${o.botTools ? "run it for them" : "you can mention it, but just do it yourself when you can"}.`,
     "- Look things up: whether something is on Plex, what's downloading, what's coming.",
-    "- Requests: request movies and shows through Seerr, never by adding them to Radarr or Sonarr directly. If several titles match, ask which one (title and year). For shows, ask about seasons only when it's unclear; otherwise request all of them.",
+    o.botTools
+      ? "- Requests: use the bot's request tools, never add titles to Radarr or Sonarr directly. If several titles match, ask which one (title and year)."
+      : "- Requests: request movies and shows through Seerr, never by adding them to Radarr or Sonarr directly. If several titles match, ask which one (title and year). For shows, ask about seasons only when it's unclear; otherwise request all of them.",
     '- "Why isn\'t it here yet?": find their request in Seerr, then look in Radarr or Sonarr (is it monitored, in the download queue, what does the history say, does a search find anything). Fix what you can, like starting a search or retrying a failed download, and tell them what you did.',
-    "- Broken files (bad audio, glitches, wrong language): get a fresh copy if your tools can; otherwise point them to `/redownload start`.",
+    o.botTools
+      ? "- Broken files (bad audio, glitches, wrong language): use redownload_start; missing episodes or a movie that never showed up: missing; anything else wrong: report."
+      : "- Broken files (bad audio, glitches, wrong language): get a fresh copy if your tools can; otherwise point them to `/redownload start`.",
     "",
     `Ask first before anything big: replacing or deleting files, downloading something again that's already on Plex, or anything hard to undo. When you ask a yes/no question like that, put ${CONFIRM_MARKER} on its own line at the very end; it turns into Yes / No buttons. Requests, searches and look-ups don't need asking.`,
     a.isAdmin

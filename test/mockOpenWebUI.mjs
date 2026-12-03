@@ -15,7 +15,22 @@ export async function startOpenWebUI() {
     nextRequestId: 501,
     stops: [],
     modelTools: {}, // model id → tools attached in Workspace → Models
+    toolServers: [], // Admin Settings → Integrations
+    mcpCalls: [],
   };
+
+  /** Calls a registered MCP server the way Open WebUI does: bearer key + templated headers. */
+  async function mcp(conn, chatId, method, params) {
+    const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${conn.key}` };
+    for (const [k, v] of Object.entries(conn.headers ?? {})) headers[k] = String(v).replaceAll("{{CHAT_ID}}", chatId);
+    const r = await fetch(conn.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+    if (r.status !== 200) throw new Error(`MCP server answered HTTP ${r.status}`);
+    const j = await r.json();
+    state.mcpCalls.push({ method, params, result: j.result, error: j.error });
+    if (j.error) throw new Error(j.error.message);
+    return j.result;
+  }
+  const textOf = (result) => (result?.content ?? []).map((c) => c.text).join("");
 
   const userTurns = (chat, fromId) => {
     let n = 0;
@@ -24,7 +39,7 @@ export async function startOpenWebUI() {
   };
 
   /** The scripted model: decides what to "say" and which tools to "call". */
-  function run(chat, msg, text, toolIds) {
+  async function run(chat, msg, text, toolIds) {
     const tools = toolIds.map((t) => t.split(":").at(-1));
     const out = [];
     const t = text.toLowerCase();
@@ -34,7 +49,24 @@ export async function startOpenWebUI() {
       if (status === "completed") out.push({ type: "function_call_output", call_id: callId, output: [{ type: "input_text", text: JSON.stringify(result) }], status: "completed" });
       return callId;
     };
-    if (t.includes("stuck")) {
+    const bot = state.toolServers.find((c) => toolIds.includes(`server:mcp:${c.info?.id}`));
+    const botCall = async (name, args) => {
+      const callId = `call_${randomUUID().slice(0, 6)}`;
+      const result = await mcp(bot, chat.id, "tools/call", { name, arguments: args });
+      out.push({ type: "function_call", call_id: callId, name: `${bot.info.id}_${name}`, arguments: JSON.stringify(args), status: "completed" });
+      out.push({ type: "function_call_output", call_id: callId, output: [{ type: "input_text", text: textOf(result) }], status: "completed" });
+      return textOf(result);
+    };
+    if (bot && t.startsWith("bot request ")) {
+      const shown = await botCall("request_series", { query: text.slice("bot request ".length) });
+      const button = /button id: (seerr:tv:\d+)/.exec(shown)?.[1];
+      if (button) await botCall("press_button", { button });
+      msg.content = button ? "Done, it's on its way." : "I couldn't find it.";
+    } else if (bot && t.startsWith("bot run ")) {
+      const [name, json] = text.slice("bot run ".length).split(/ (.*)/s);
+      const shown = await botCall(name, json ? JSON.parse(json) : {});
+      msg.content = `(tool said: ${shown})`;
+    } else if (t.includes("stuck")) {
       if (tools.length) call("search_movie", { movieId: 7 }, { ok: true });
       msg.content = "Started a new search.\nRESULT: fixed - I started a fresh search and it found a new copy.";
     } else if (t.includes("cant fix")) {
@@ -111,7 +143,7 @@ export async function startOpenWebUI() {
       msgs[body.id] ??= { id: body.id, role: "assistant", content: "", parentId: u.id, childrenIds: [], done: false };
       chat.history.currentId = body.id;
       if (state.delayMs) await new Promise((r) => setTimeout(r, state.delayMs));
-      run(chat, msgs[body.id], u.content, body.tool_ids ?? []);
+      await run(chat, msgs[body.id], u.content, body.tool_ids ?? []);
       return send(200, null);
     }
     if ((m = p.match(/^\/api\/v1\/chats\/([^/]+)\/messages\/([^/]+)\/resolve$/))) {
@@ -131,6 +163,19 @@ export async function startOpenWebUI() {
       msg.done = true;
       return send(200, { status: true, chat_id: m[1], message_id: m[2] });
     }
+    if (p === "/api/v1/configs/tool_servers") {
+      if (req.method === "POST") state.toolServers = body.TOOL_SERVER_CONNECTIONS;
+      return send(200, { TOOL_SERVER_CONNECTIONS: state.toolServers });
+    }
+    if (p === "/api/v1/configs/tool_servers/verify" && req.method === "POST") {
+      try {
+        await mcp(body, "", "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "mock", version: "1" } });
+        const list = await mcp(body, "", "tools/list", {});
+        return send(200, { status: true, tools: list.tools.length });
+      } catch (err) {
+        return send(400, { detail: `Failed to connect: ${err.message}` });
+      }
+    }
     if ((m = p.match(/^\/api\/tasks\/chat\/([^/]+)\/stop$/))) {
       state.stops.push(m[1]);
       return send(200, { status: true });
@@ -142,7 +187,7 @@ export async function startOpenWebUI() {
     state,
     url: `http://127.0.0.1:${server.address().port}`,
     reset() {
-      Object.assign(state, { chats: new Map(), calls: [], completions: [], approvals: false, down: false, delayMs: 0, stops: [], modelTools: {} });
+      Object.assign(state, { chats: new Map(), calls: [], completions: [], approvals: false, down: false, delayMs: 0, stops: [], modelTools: {}, toolServers: [], mcpCalls: [] });
     },
     close: () => new Promise((r) => server.close(r)),
   };
