@@ -278,7 +278,8 @@ A conversation is forgotten after `AI_IDLE_MINUTES` (30) of quiet, and its threa
 ### Setting it up
 
 1. **Open WebUI 0.13 or newer.** In Admin Settings, allow API keys, then create one under Settings → Account → API Keys. The AI works as that account, and each conversation is saved there as a chat titled `Discord · <name> · …`, so admins can read them in Open WebUI.
-2. **Safe tools for members.** In Admin Settings → Integrations, add each MCP server a **second time** with a new ID (e.g. `radarr-safe`) and a **Function Name Filter List** holding only the tools members should have: looking things up, searching, requesting, and retrying downloads. Leave anything that deletes or changes settings off that list. Members get these copies; admins get the full ones.
+2. **The model.** Point `OPENWEBUI_MODEL` at the model to use. A model you made in Workspace → Models keeps its own system prompt (the bot's instructions are added after it) and **the tools attached to it**: Open WebUI drops a model's attached tools for API calls, so the bot reads them and passes them along. The startup log lists them.
+   **Safer tools for members (optional):** in Admin Settings → Integrations, add an MCP server a **second time** with a new ID (e.g. `radarr-safe`) and a **Function Name Filter List** holding only what members should have: looking things up, searching, requesting, and retrying downloads. Put those IDs in `AI_MEMBER_TOOL_IDS`; admins keep the model's full set.
 3. **Ask-first switch (recommended).** In Admin Settings, turn on **Tool Permissions** and its **Auto** mode. Open WebUI then pauses calls that look destructive or hard to undo, and the bot asks the person to confirm.
 4. **Bot settings:**
 
@@ -286,10 +287,10 @@ A conversation is forgotten after `AI_IDLE_MINUTES` (30) of quiet, and its threa
    |---|---|
    | `OPENWEBUI_URL` | Open WebUI's address as the bot reaches it, e.g. `http://open-webui:8080` |
    | `OPENWEBUI_API_KEY` | The API key from step 1 |
-   | `OPENWEBUI_MODEL` | The model's ID (Workspace → Models), e.g. `gpt-oss:120b` |
-   | `AI_MEMBER_TOOL_IDS` | The safe copies' IDs, comma-separated, e.g. `radarr-safe,sonarr-safe,seerr-safe` |
-   | `AI_ADMIN_TOOL_IDS` | The full servers' IDs, e.g. `radarr,sonarr,seerr,plex` (defaults to the member list) |
-   | `AI_FIX_TOOL_IDS` | Tools for automatic stuck-request fixes (defaults to the member list) |
+   | `OPENWEBUI_MODEL` | The model's ID (Workspace → Models), e.g. `plex-assistant` |
+   | `AI_MEMBER_TOOL_IDS` | Optional: tool IDs for members instead of the model's own, e.g. safe copies `radarr-safe,sonarr-safe,seerr-safe` |
+   | `AI_ADMIN_TOOL_IDS` | Optional: tool IDs for admins (default: the model's own, else the members') |
+   | `AI_FIX_TOOL_IDS` | Optional: tools for automatic stuck-request fixes (default: the members') |
    | `AI_STALL_FIXES` · `AI_IDLE_MINUTES` · `AI_HOURLY_LIMIT` · `AI_MAX_PARALLEL` · `AI_TIMEOUT_SECONDS` | See `.env.example` |
    | `AI_INSTRUCTIONS` | Optional house rules added to the bot's instructions |
 
@@ -566,7 +567,7 @@ docker-entrypoint.sh    fixes /data ownership for PUID:PGID, then drops root
 | A redownload says 🆘 needs admin | Follow the log entry: finish the import in the app's Activity → Queue → Manual Import (or restore the old file from the recycling bin), then press **Mark resolved** |
 | Unraid can't pull the image | Make the GHCR package public, or `docker login ghcr.io` (see section 4) |
 | The AI helper says it's offline | Check the log line starting `ai:`. Usual causes: `OPENWEBUI_URL` uses localhost (use the container name or host IP), the API key is wrong or API keys aren't allowed, or `OPENWEBUI_MODEL` isn't one of the IDs it lists |
-| The AI only chats, never looks anything up | `AI_MEMBER_TOOL_IDS` is empty or the IDs don't match Admin Settings → Integrations. The model also needs native function calling (Open WebUI's default) |
+| The AI only chats, never looks anything up | The startup log says which tools members and admins get. Attach tools to the model in Workspace → Models (or set `AI_MEMBER_TOOL_IDS` to IDs from Admin Settings → Integrations). The model also needs native function calling (Open WebUI's default) |
 | @mentions get answered by DM instead of a thread | The bot can't make private threads in that channel: give it *Create Private Threads* and *Send Messages in Threads* (or re-open the invite link) |
 | Members have to @mention the bot in its threads | Turn on Message Content Intent in the Developer Portal → Bot, then restart the bot |
 

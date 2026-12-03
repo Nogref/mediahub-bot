@@ -75,7 +75,10 @@ export interface Config {
 
 export interface AiConfig extends KeyedServiceConfig {
   model: string;
-  /** Open WebUI tool IDs (e.g. server:mcp:radarr-safe) for members, admins, and automatic stall fixes. */
+  /**
+   * Open WebUI tool IDs (e.g. server:mcp:radarr-safe) for members, admins and automatic
+   * stall fixes. Empty = the tools attached to the model in Open WebUI (see AiHelper.toolsFor).
+   */
   memberTools: string[];
   adminTools: string[];
   fixTools: string[];
@@ -232,8 +235,8 @@ export function loadConfig(): Config {
           ...aiBase,
           model: aiModel,
           memberTools,
-          adminTools: adminTools.length ? adminTools : memberTools,
-          fixTools: list("AI_FIX_TOOL_IDS").length ? toolIds("AI_FIX_TOOL_IDS") : memberTools,
+          adminTools,
+          fixTools: toolIds("AI_FIX_TOOL_IDS"),
           timeoutSeconds: num("AI_TIMEOUT_SECONDS", 300, 30),
           maxParallel: num("AI_MAX_PARALLEL", 2, 1),
           idleMinutes: num("AI_IDLE_MINUTES", 30, 5),

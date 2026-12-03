@@ -53,6 +53,8 @@ export interface HelperDeps {
   owui: OpenWebUIClient;
   help: () => HelpLine[];
   serverName: () => string;
+  /** Tools attached to the model in Open WebUI: the default when no AI_*_TOOL_IDS are set. */
+  modelTools?: () => string[];
   /** After every finished turn (for request trackers). */
   onTurn?: (conv: Conversation, result: TurnResult, startedAt: number) => void;
 }
@@ -196,9 +198,17 @@ export class AiHelper {
     return systemPrompt({ server: this.d.serverName(), asker, where: c.where, help: this.d.help(), extra: this.d.cfg.ai.instructions });
   }
 
-  private toolsFor(c: Conversation): string[] {
+  /**
+   * Members: AI_MEMBER_TOOL_IDS, else the model's own tools. Admins: AI_ADMIN_TOOL_IDS, else
+   * the model's own tools, else the members'. Fixes: AI_FIX_TOOL_IDS, else the members'.
+   */
+  toolsFor(c: Pick<Conversation, "where" | "admin">): string[] {
     const ai = this.d.cfg.ai;
-    return c.where === "fix" ? ai.fixTools : c.admin ? ai.adminTools : ai.memberTools;
+    const model = this.d.modelTools?.() ?? [];
+    const member = ai.memberTools.length ? ai.memberTools : model;
+    if (c.where === "fix") return ai.fixTools.length ? ai.fixTools : member;
+    if (c.admin) return ai.adminTools.length ? ai.adminTools : model.length ? model : member;
+    return member;
   }
 
   private title(c: Conversation, text: string): string {

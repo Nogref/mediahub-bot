@@ -14,6 +14,7 @@ export async function startOpenWebUI() {
     delayMs: 0,
     nextRequestId: 501,
     stops: [],
+    modelTools: {}, // model id → tools attached in Workspace → Models
   };
 
   const userTurns = (chat, fromId) => {
@@ -80,7 +81,11 @@ export async function startOpenWebUI() {
     let m;
     if (p === "/health") return send(200, { status: true });
     if (p === "/api/version") return send(200, { version: "0.13.5" });
-    if (p === "/api/models") return send(200, { data: [{ id: "gpt-oss:120b" }] });
+    if (p === "/api/models") return send(200, { data: [{ id: "gpt-oss:120b" }, { id: "plex-assistant" }] });
+    if (p === "/api/v1/models/model") {
+      const id = url.searchParams.get("id");
+      return state.modelTools[id] ? send(200, { id, meta: { toolIds: state.modelTools[id] } }) : send(404, { detail: "We could not find what you're looking for :/" });
+    }
     if (p === "/api/v1/chats/new" && req.method === "POST") {
       const id = randomUUID();
       state.chats.set(id, { id, title: body.chat.title, params: body.chat.params, history: body.chat.history });
@@ -137,7 +142,7 @@ export async function startOpenWebUI() {
     state,
     url: `http://127.0.0.1:${server.address().port}`,
     reset() {
-      Object.assign(state, { chats: new Map(), calls: [], completions: [], approvals: false, down: false, delayMs: 0, stops: [] });
+      Object.assign(state, { chats: new Map(), calls: [], completions: [], approvals: false, down: false, delayMs: 0, stops: [], modelTools: {} });
     },
     close: () => new Promise((r) => server.close(r)),
   };

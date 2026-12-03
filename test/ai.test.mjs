@@ -450,3 +450,37 @@ test("a Seerr request the AI makes is handed to the request tracker for the pers
   }
 });
 
+test("a model made in Open WebUI: its attached tools are used unless AI_*_TOOL_IDS say otherwise", async () => {
+  owui.state.modelTools["plex-assistant"] = ["server:mcp:radarr", "server:mcp:seerr"];
+  // Nothing set: everyone gets the model's own tools.
+  let env = setup({ ai: { model: "plex-assistant", memberTools: [], adminTools: [], fixTools: [] } });
+  env.mod.start();
+  env.mod.stop();
+  await until(() => env.mod.helper.toolsFor({ where: "dm", admin: false }).length);
+  await ask(env, "hi");
+  await ask(env, "hi", "admin1");
+  assert.equal(owui.state.completions[0].model, "plex-assistant");
+  assert.deepEqual(owui.state.completions[0].tool_ids, ["server:mcp:radarr", "server:mcp:seerr"]);
+  assert.deepEqual(owui.state.completions[1].tool_ids, ["server:mcp:radarr", "server:mcp:seerr"]);
+  assert.deepEqual(env.mod.helper.toolsFor({ where: "fix", admin: true }), ["server:mcp:radarr", "server:mcp:seerr"]);
+
+  // Safer copies for members; admins keep the model's set.
+  owui.state.completions.length = 0;
+  env = setup({ ai: { model: "plex-assistant", memberTools: ["server:mcp:radarr-safe"], adminTools: [], fixTools: [] } });
+  env.mod.start();
+  env.mod.stop();
+  await until(() => env.mod.helper.toolsFor({ where: "dm", admin: true }).length === 2);
+  await ask(env, "hi");
+  await ask(env, "hi", "admin1");
+  assert.deepEqual(owui.state.completions[0].tool_ids, ["server:mcp:radarr-safe"]);
+  assert.deepEqual(owui.state.completions[1].tool_ids, ["server:mcp:radarr", "server:mcp:seerr"]);
+  assert.deepEqual(env.mod.helper.toolsFor({ where: "fix", admin: true }), ["server:mcp:radarr-safe"]);
+
+  // A plain base model has no attached tools: only the lists count.
+  env = setup({ ai: { memberTools: [], adminTools: [], fixTools: [] } });
+  env.mod.start();
+  env.mod.stop();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(env.mod.helper.toolsFor({ where: "dm", admin: true }), []);
+});
+

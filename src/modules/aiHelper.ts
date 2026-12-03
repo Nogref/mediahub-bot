@@ -118,6 +118,8 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
     const hinted = new Set<string>();
     let sweeper: NodeJS.Timeout | undefined;
     let canReadThreads = true;
+    let modelTools: string[] = [];
+    let modelToolsAt = 0;
 
     const helper = new AiHelper({
       cfg: cfg as Config & { ai: typeof ai },
@@ -125,6 +127,7 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
       owui,
       help: getHelp,
       serverName: () => guild()?.name ?? "our server",
+      modelTools: () => modelTools,
       onTurn: (c, r, started) => void followRequests(c, r, started).catch((err) => log.debug(`ai: couldn't check for new requests: ${(err as Error).message}`)),
     });
 
@@ -174,6 +177,7 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
 
     ctx.hooks.stallFixer = ai.stallFixes
       ? async (r, t) => {
+          await refreshModelTools().catch(() => undefined);
           const days = Math.max(1, Math.round((Date.now() - r.createdAt) / 86_400_000));
           const missing = r.kind === "tv" && t.seasons?.length ? t.seasons.filter((s) => s.aired > s.onPlex).map((s) => `season ${s.season}: ${s.aired - s.onPlex} episode(s) missing`).join(", ") : undefined;
           const { asker } = await whoIs(r.discordUserId);
@@ -193,6 +197,7 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
     // ---- conversations ------------------------------------------------------
 
     async function converse(key: string, where: Conversation["where"], userId: string, text: string, out: Outlet, channelId?: string) {
+      await refreshModelTools().catch(() => undefined);
       const { member, asker } = await whoIs(userId);
       if (!member) {
         await out.reply([{ content: "I only help members of our Discord server." }]);
@@ -325,7 +330,18 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
 
     // ---- housekeeping ---------------------------------------------------------
 
+    /** Reads the model's attached tools (at most every 10 minutes), so changes in Open WebUI show up. */
+    async function refreshModelTools(force = false) {
+      if (!force && Date.now() - modelToolsAt < 10 * 60_000) return;
+      const first = modelToolsAt === 0;
+      const next = await owui.modelTools();
+      modelToolsAt = Date.now();
+      if (!first && next.join(",") !== modelTools.join(",")) log.info(`ai: ${ai.model}'s tools in Open WebUI changed: ${next.join(", ") || "none"}`);
+      modelTools = next;
+    }
+
     async function sweep() {
+      void refreshModelTools().catch(() => undefined);
       for (const c of helper.expire()) {
         if (c.where !== "thread" || !c.channelId) continue;
         const ch = await client.channels.fetch(c.channelId).catch(() => null);
@@ -339,10 +355,18 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
         const models = await owui.models();
         if (!models.includes(ai.model)) {
           log.warn(`ai: Open WebUI ${version ?? ""} is up, but model "${ai.model}" isn't one this API key can use. Available: ${models.slice(0, 15).join(", ") || "none"}. Set OPENWEBUI_MODEL to one of those.`);
-        } else {
-          log.info(`ai: connected to Open WebUI ${version ?? ""}, model ${ai.model}; member tools: ${ai.memberTools.join(", ") || "none"}; admin tools: ${ai.adminTools.join(", ") || "none"}`);
+          return;
         }
-        if (!ai.memberTools.length) log.warn("ai: AI_MEMBER_TOOL_IDS is empty, so the AI can only chat, not look anything up or act. See the README's AI helper section.");
+        await refreshModelTools(true);
+        const list = (t: string[]) => t.join(", ") || "none";
+        const member = helper.toolsFor({ where: "dm", admin: false });
+        const admin = helper.toolsFor({ where: "dm", admin: true });
+        log.info(
+          `ai: connected to Open WebUI ${version ?? ""}, model ${ai.model} (its own tools: ${list(modelTools)}); ` +
+            `members get: ${list(member)}${ai.memberTools.length ? "" : " (the model's)"}; admins get: ${list(admin)}${ai.adminTools.length ? "" : modelTools.length ? " (the model's)" : ""}`,
+        );
+        if (!member.length) log.warn(`ai: members have no tools, so the AI can only chat. Attach tools to ${ai.model} in Open WebUI (Workspace → Models), or set AI_MEMBER_TOOL_IDS.`);
+        else if (!ai.memberTools.length && modelTools.length) log.info("ai: members use the model's own tools. To give them safer copies than admins get, set AI_MEMBER_TOOL_IDS.");
       } catch (err) {
         log.warn(`ai: couldn't reach Open WebUI at ${ai.url}: ${(err as Error).message}. The helper will say it's offline until it can.`);
       }

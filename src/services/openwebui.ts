@@ -92,6 +92,21 @@ export class OpenWebUIClient {
     return (await this.call<{ version?: string }>("/api/version", { timeoutMs: 5000 })).version;
   }
 
+  /**
+   * The tools attached to the model in Open WebUI (Workspace → Models → Tools). Open WebUI
+   * only applies them in its own chat screen, so the bot passes them along itself.
+   */
+  async modelTools(): Promise<string[]> {
+    try {
+      const m = await this.call<{ meta?: { toolIds?: string[] } }>(`/api/v1/models/model`, { query: { id: this.cfg.model }, timeoutMs: 15_000 });
+      return (m?.meta?.toolIds ?? []).filter((t) => typeof t === "string" && t);
+    } catch (err) {
+      // A base model (not one made in Workspace → Models) has no entry here.
+      if (err instanceof ApiError && (err.status === 404 || err.status === 401)) return [];
+      throw err;
+    }
+  }
+
   /** Model IDs this API key can use. */
   async models(): Promise<string[]> {
     const r = await this.call<{ data?: Array<{ id: string }> }>("/api/models", { timeoutMs: 15_000 });
