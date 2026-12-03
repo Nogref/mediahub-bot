@@ -94,7 +94,12 @@ export interface AiConfig extends KeyedServiceConfig {
 function env(name: string): string | undefined {
   const v = process.env[name];
   if (v === undefined) return undefined;
-  const t = v.trim();
+  let t = v.trim();
+  // A whole "NAME=value" line pasted into the value box (easy to do in Unraid's form).
+  if (t.startsWith(`${name}=`)) {
+    t = t.slice(name.length + 1).trim();
+    log.warn(`config: ${name} was set to "${name}=…"; using just the part after the "=". Remove "${name}=" from the value to silence this.`);
+  }
   return t === "" ? undefined : t;
 }
 

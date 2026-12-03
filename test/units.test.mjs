@@ -202,3 +202,15 @@ test("welcome post: links fill in (with buttons), and lines for links that aren'
   assert.deepEqual(bare.components[0].toJSON().components.map((b) => b.custom_id), ["optin:open", "posts:plezy"]);
 });
 
+test("config: a pasted NAME=value line is read as just the value", async () => {
+  const { loadConfig } = await import("../dist/config.js");
+  const keep = { ...process.env };
+  try {
+    Object.assign(process.env, { DISCORD_TOKEN: "t", GUILD_ID: "1", DATA_DIR: "/tmp/nonexistent-cfg", OPENWEBUI_URL: "http://owui:8080", OPENWEBUI_API_KEY: "sk-1", OPENWEBUI_MODEL: "OPENWEBUI_MODEL=plex-assistant" });
+    assert.equal(loadConfig().ai.model, "plex-assistant");
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
+    Object.assign(process.env, keep);
+  }
+});
+

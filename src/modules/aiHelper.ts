@@ -354,7 +354,7 @@ export function aiHelperModule(getHelp: () => HelpLine[]): ModuleFactory {
         const version = await owui.version();
         const models = await owui.models();
         if (!models.includes(ai.model)) {
-          log.warn(`ai: Open WebUI ${version ?? ""} is up, but model "${ai.model}" isn't one this API key can use. Available: ${models.slice(0, 15).join(", ") || "none"}. Set OPENWEBUI_MODEL to one of those.`);
+          log.warn(`ai: Open WebUI ${version ?? ""} is up, but model "${ai.model}" isn't one this API key can use. Available (${models.length}): ${models.slice(0, 60).join(", ") || "none"}. Set OPENWEBUI_MODEL to one of those (just the ID). A model made in Workspace → Models also has to be switched on, and shared with the API key's account if someone else made it.`);
           return;
         }
         await refreshModelTools(true);
