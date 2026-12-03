@@ -180,6 +180,11 @@ class VirtualBase {
     return { channelId: ch.id, messageId: this.original.handle.id };
   }
 
+  /** A card on the Open WebUI website (no 15-minute limit on edits). */
+  isWebCard() {
+    return Boolean(this.d.web);
+  }
+
   async deferReply() {
     this.deferred = true;
   }

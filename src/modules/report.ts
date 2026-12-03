@@ -10,6 +10,7 @@ import type { ModuleFactory } from "../core/module.js";
 import { dmFallbackChannel } from "../notify/announce.js";
 import { IssueType, MediaStatus, type SeerrMediaType, type SeerrSearchResult } from "../services/seerr.js";
 import { askHelperRow } from "../ai/pointer.js";
+import { mention, pingable, isWebUser } from "../core/people.js";
 
 const PROBLEMS = [
   { name: "Video (picture, quality, wrong file)", value: "video" },
@@ -37,12 +38,12 @@ export const report: ModuleFactory = ({ services, store, cfg, client, notifier }
     if (!r) return;
     const sent = await dm(client, r.discordUserId, `✅ The problem you reported with **${r.title}** has been marked fixed. Thanks for flagging it!`);
     const fallback = dmFallbackChannel(store, cfg.channels.notify);
-    if (!sent && fallback) {
+    if (!sent && fallback && !isWebUser(r.discordUserId)) {
       // DMs closed: fall back to a mention in the announcements channel (only while announcements are on).
       const ch = await client.channels.fetch(fallback).catch(() => null);
       if (ch?.isSendable()) {
         await ch
-          .send({ content: `✅ <@${r.discordUserId}> the problem you reported with **${r.title}** has been fixed.`, allowedMentions: { users: [r.discordUserId] } })
+          .send({ content: `✅ ${mention(r.discordUserId)} the problem you reported with **${r.title}** has been fixed.`, allowedMentions: { users: pingable(r.discordUserId) } })
           .catch(() => undefined);
       }
     }
@@ -121,7 +122,7 @@ export const report: ModuleFactory = ({ services, store, cfg, client, notifier }
         source: "Seerr",
         level: "warn",
         title: `New ${problem} issue: ${title}${where}`,
-        message: `${truncate(details, 500)}\nReported by <@${i.user.id}>`,
+        message: `${truncate(details, 500)}\nReported by ${mention(i.user.id)}`,
         dedupeKey: `seerr:issue:${issue.id}`,
       },
     ]);

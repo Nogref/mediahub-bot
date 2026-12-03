@@ -44,6 +44,7 @@ import { WebCards } from "../ai/webCards.js";
 import { RQ_FINAL, RequestTrackerStore } from "../requests/store.js";
 import { trackerPayload } from "../requests/render.js";
 import { webAccountCommands } from "./webAccounts.js";
+import { WEB_PREFIX, isWebUser, mention, setWebNames } from "../core/people.js";
 import { buildAdapters } from "../redownload/arr.js";
 import type { Registry } from "../core/registry.js";
 import type { Payload, PostHandle } from "../ai/virtual.js";
@@ -92,7 +93,7 @@ function channelOutlet(channel: SendableChannels, ping?: string): Outlet {
       if (typing) clearInterval(typing);
       await status?.delete().catch(() => undefined);
       for (const [k, r] of replies.entries()) {
-        const content = k === 0 && ping ? `<@${ping}> ${r.content}` : r.content;
+        const content = k === 0 && ping ? `${mention(ping)} ${r.content}` : r.content;
         await channel.send({ content, components: r.components ?? [], allowedMentions: k === 0 && ping ? { users: [ping] } : NO_PINGS }).catch((err) => log.warn(`ai: couldn't post an answer: ${(err as Error).message}`));
       }
     },
@@ -167,6 +168,9 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
     const toolsKey = botToolsKey(store, ai.botToolsKey);
     const adapters = buildAdapters(cfg);
     const library = services.plex ? new LibraryIndex(services.plex) : undefined;
+    const links = new WebLinks(store);
+    // Website people are named in Discord messages (admin logs and the like) instead of @mentioned.
+    setWebNames((id) => links.person(id.slice(WEB_PREFIX.length))?.name);
     const extra = arrTools({
       seerr: services.seerr,
       library,
@@ -174,9 +178,9 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       radarr: adapters.radarr?.api,
       sonarr: adapters.sonarr?.api,
       store,
-      name: async (id) => (await guild()?.members.fetch(id).catch(() => null))?.displayName ?? "a member",
+      name: async (id) => (isWebUser(id) ? (links.person(id.slice(WEB_PREFIX.length))?.name ?? "a website user") : ((await guild()?.members.fetch(id).catch(() => null))?.displayName ?? "a member")),
     });
-    const links = new WebLinks(store);
+    // (made before the tools, which name people)
     // What commands show on the website: saved cards; a request's tracker card is drawn from the tracker itself.
     const tstore = new RequestTrackerStore(store);
     const cards = new WebCards({
@@ -210,6 +214,7 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       cards,
       refreshTracker: (id) => ctx.hooks.refreshTracker?.(id),
       owui,
+      adminRoleId: cfg.adminRoleId,
     });
 
     async function whoIs(userId: string): Promise<{ member: GuildMember | null; asker: Asker }> {
@@ -281,7 +286,7 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
             async (conv, replies) => {
               const ch = logChannelId ? await client.channels.fetch(logChannelId).catch(() => null) : null;
               if (!ch?.isSendable()) return;
-              await channelOutlet(ch as SendableChannels).reply([{ content: `🔧 Trying to unstick **${requestLabel(r)}** for <@${r.discordUserId}>:` }, ...replies]);
+              await channelOutlet(ch as SendableChannels).reply([{ content: `🔧 Trying to unstick **${requestLabel(r)}** for ${mention(r.discordUserId)}:` }, ...replies]);
             },
           );
         }

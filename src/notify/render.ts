@@ -5,6 +5,7 @@
 import { EmbedBuilder } from "discord.js";
 import { Colors, truncate } from "../core/discord.js";
 import type { AlertEvent, MediaEvent } from "./events.js";
+import { mention } from "../core/people.js";
 
 export interface RenderItem {
   event: MediaEvent;
@@ -60,7 +61,7 @@ export function mergeEvents(a: MediaEvent, b: MediaEvent): MediaEvent {
 }
 
 export function mentionList(ids: string[]): string {
-  return ids.map((id) => `<@${id}>`).join(" ");
+  return ids.map((id) => `${mention(id)}`).join(" ");
 }
 
 /** A single new item gets a full card. */

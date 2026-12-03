@@ -9,6 +9,7 @@ import { Colors, truncate } from "../core/discord.js";
 import { log } from "../core/logger.js";
 import type { Job, RedownloadStore } from "./store.js";
 import type { Release } from "./types.js";
+import { isWebUser, onWebsite } from "../core/people.js";
 
 /** "Bluray-1080p" → "1080p", "WEBDL-2160p" → "4K"; music formats stay as they are. */
 export function friendlyQuality(q: string): string {
@@ -186,6 +187,7 @@ export class Tracker {
 
   /** Sends the tracker to their DMs. False when their DMs are closed. */
   async start(job: Job): Promise<boolean> {
+    if (isWebUser(job.discordUserId)) return false; // website people: their card is the tracker
     try {
       const user = await this.client.users.fetch(job.discordUserId);
       const msg = await user.send(trackerPayload(job));
@@ -208,7 +210,7 @@ export class Tracker {
 
     const reply = this.replies.get(job.id);
     if (reply) {
-      if (Date.now() - reply.at > REPLY_EDIT_WINDOW_MS) this.replies.delete(job.id);
+      if (Date.now() - reply.at > REPLY_EDIT_WINDOW_MS && !onWebsite(reply.i)) this.replies.delete(job.id);
       else await reply.i.editReply({ ...payload, content: ENDED[job.state] ? "" : reply.header }).catch(() => this.replies.delete(job.id));
     }
     if (!job.trackerChannelId || !job.trackerMessageId) return;

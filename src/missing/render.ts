@@ -3,6 +3,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from "disc
 import { Colors, truncate } from "../core/discord.js";
 import { friendlyQuality } from "../redownload/tracker.js";
 import type { ItemState, MissingItem, MissingJob, MissingState } from "./store.js";
+import { mention } from "../core/people.js";
 
 const t = (ms: number, style = "R") => `<t:${Math.floor(ms / 1000)}:${style}>`;
 
@@ -147,7 +148,7 @@ export function logEmbed(j: MissingJob): EmbedBuilder {
     .setTitle(truncate(`🔎 Missing #${j.id} · ${j.target.label}`, 256))
     .setDescription(`**${LOG_STATE[j.state]}**${j.outcome ? `\n${j.outcome}` : ""}`)
     .addFields(
-      { name: "Requested by", value: `<@${j.discordUserId}>${j.plexUsername ? ` · Plex: ${j.plexUsername}` : ""}${j.bypassLimits ? " · admin" : ""}` },
+      { name: "Requested by", value: `${mention(j.discordUserId)}${j.plexUsername ? ` · Plex: ${j.plexUsername}` : ""}${j.bypassLimits ? " · admin" : ""}` },
       {
         name: `${j.target.kind === "movie" ? "Movie" : "Episodes"} (${c.imported}/${c.total} on Plex)`,
         value: truncate(

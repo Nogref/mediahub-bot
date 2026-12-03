@@ -11,6 +11,7 @@ import {
 } from "discord.js";
 import { friendlyError } from "./http.js";
 import { log } from "./logger.js";
+import { isWebUser } from "./people.js";
 
 export const Colors = {
   ok: 0x2ecc71,
@@ -71,6 +72,7 @@ export const DiscordCodes = {
 
 /** Sends a DM; returns false (never throws) when the member has DMs closed or can't be reached. */
 export async function dm(client: Client, userId: string, payload: MessageCreateOptions | string): Promise<boolean> {
+  if (isWebUser(userId)) return false; // website people have no Discord DMs
   try {
     const user = await client.users.fetch(userId);
     await user.send(payload);

@@ -13,6 +13,7 @@ import { snapshot, type ProgressDeps, type Snapshot } from "./progress.js";
 import { requestLabel, signature, trackerPayload } from "./render.js";
 import { RQ_FINAL, type RequestTrackerStore, type RqTracker } from "./store.js";
 import type { TrackerHome } from "../ai/virtual.js";
+import { mention, pingable, isWebUser, onWebsite } from "../core/people.js";
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -247,7 +248,7 @@ export class RequestEngine {
     const ended = RQ_FINAL.includes(t.state);
     const reply = this.replies.get(r.id);
     if (reply) {
-      if (Date.now() - reply.at > 14 * MIN) this.replies.delete(r.id);
+      if (Date.now() - reply.at > 14 * MIN && !onWebsite(reply.i)) this.replies.delete(r.id);
       else await reply.i.editReply({ ...payload, content: ended ? "" : reply.header }).catch(() => this.replies.delete(r.id));
     }
     if (t.dmChannelId && t.dmMessageId) {
@@ -354,7 +355,7 @@ export class RequestEngine {
     if (t.state === "downloading") {
       await this.say(r, `⚠️ The download of **${label}** has been stuck for a day. I've let the admins know, and I'll keep watching.`);
       await this.postLog(
-        `⚠️ <@${r.discordUserId}>'s request for **${label}** has been stuck at ${t.progress ?? 0}% for 24 hours. Check ${this.app(r)} → Activity and the download client.${ai}`,
+        `⚠️ ${mention(r.discordUserId)}'s request for **${label}** has been stuck at ${t.progress ?? 0}% for 24 hours. Check ${this.app(r)} → Activity and the download client.${ai}`,
       );
       return;
     }
@@ -366,7 +367,7 @@ export class RequestEngine {
         : `😕 Still no luck with **${label}**: there's no copy out there yet. I've let the admins know, and I'll keep watching. You'll hear from me when it's ready.`,
     );
     await this.postLog(
-      `🔎 <@${r.discordUserId}> asked for **${label}**${tv} ${Math.round((Date.now() - r.createdAt) / DAY) || 1} day(s) ago and nothing has downloaded in the last 24 hours. Check ${this.app(r)} → Wanted / Activity, or grab it manually.${ai}`,
+      `🔎 ${mention(r.discordUserId)} asked for **${label}**${tv} ${Math.round((Date.now() - r.createdAt) / DAY) || 1} day(s) ago and nothing has downloaded in the last 24 hours. Check ${this.app(r)} → Wanted / Activity, or grab it manually.${ai}`,
     );
   }
 
@@ -390,17 +391,17 @@ export class RequestEngine {
           ? `⌛ Some of ${label} is on Plex, but the rest still hasn't turned up, so I've stopped watching for it. The admins know about it.`
           : `⌛ ${label} still hasn't turned up, so I've stopped watching for it. The admins know about it.`,
       );
-      await this.postLog(`⌛ Stopped tracking **${requestLabel(r)}** for <@${r.discordUserId}> after ${this.d.cfg.notify.trackDays} days; it never downloaded. Check ${this.app(r)}.`);
+      await this.postLog(`⌛ Stopped tracking **${requestLabel(r)}** for ${mention(r.discordUserId)} after ${this.d.cfg.notify.trackDays} days; it never downloaded. Check ${this.app(r)}.`);
     }
   }
 
   /** A short DM, so their phone actually buzzes (card edits don't). */
   private async say(r: TrackedRequest, line: string, important = false) {
     const sent = await dm(this.d.client, r.discordUserId, line);
-    if (sent || !important) return;
+    if (sent || !important || isWebUser(r.discordUserId)) return;
     const channelId = this.d.fallbackChannel?.();
     if (!channelId) return;
     const ch = await this.d.client.channels.fetch(channelId).catch(() => null);
-    if (ch?.isSendable()) await (ch as SendableChannels).send({ content: `<@${r.discordUserId}> ${line}`, allowedMentions: { users: [r.discordUserId] } }).catch(() => undefined);
+    if (ch?.isSendable()) await (ch as SendableChannels).send({ content: `${mention(r.discordUserId)} ${line}`, allowedMentions: { users: pingable(r.discordUserId) } }).catch(() => undefined);
   }
 }

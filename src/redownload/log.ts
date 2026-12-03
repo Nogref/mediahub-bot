@@ -3,6 +3,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from "disc
 import { Colors, truncate } from "../core/discord.js";
 import { fmtSize, releaseSummary } from "./select.js";
 import type { Job, JobState } from "./store.js";
+import { mention } from "../core/people.js";
 
 export const STATE_TEXT: Record<JobState, string> = {
   awaiting_approval: "⏳ Waiting for an admin to approve",
@@ -48,7 +49,7 @@ export function logEmbed(j: Job): EmbedBuilder {
     .setTitle(truncate(`🔁 Redownload #${j.id} · ${j.target.label}`, 256))
     .setDescription(`**${STATE_TEXT[j.state]}**${j.progress !== undefined && j.state === "downloading" ? ` (${j.progress}%)` : ""}${j.outcome ? `\n${j.outcome}` : ""}`)
     .addFields(
-      { name: "Requested by", value: `<@${j.discordUserId}>${j.plexUsername ? ` · Plex: ${j.plexUsername}` : ""}${j.bypassLimits ? " · admin" : ""}`, inline: false },
+      { name: "Requested by", value: `${mention(j.discordUserId)}${j.plexUsername ? ` · Plex: ${j.plexUsername}` : ""}${j.bypassLimits ? " · admin" : ""}`, inline: false },
       { name: "Reason", value: truncate(`${PROBLEMS[j.problem] ?? j.problem}${j.details ? `: ${j.details}` : " (no details given)"}`, 1024) },
       { name: "Replacing", value: truncate(oldText, 1024), inline: true },
     )

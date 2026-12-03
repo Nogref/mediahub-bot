@@ -1,19 +1,22 @@
 /**
- * /admin web link|unlink|linked: tie Open WebUI website accounts to Discord
- * members by hand. A linked account gets that member's tools and powers when
- * chatting on the website; anyone else only gets look-ups.
+ * /admin web link|unlink|linked|access: who can do what on the Open WebUI
+ * website. Link an account to a Discord member (it acts as them), or let Open
+ * WebUI accounts in without Discord (every account, or one group). Anyone else
+ * only gets look-ups.
  */
 import { EmbedBuilder, MessageFlags, type AutocompleteInteraction, type ChatInputCommandInteraction } from "discord.js";
 import { Colors, truncate } from "../core/discord.js";
 import { log } from "../core/logger.js";
 import type { SubcommandDef } from "../core/module.js";
 import type { OpenWebUIClient } from "../services/openwebui.js";
-import type { WebLinks } from "../ai/webLinks.js";
+import type { WebAccess, WebLinks } from "../ai/webLinks.js";
 import { ADMIN } from "./parents.js";
+import { mention } from "../core/people.js";
 
 const GROUP = { name: "web", description: "Website (Open WebUI) accounts for the AI helper" };
 
 type Account = { id: string; name: string; email?: string; role?: string };
+const ACCESS_LABEL = (a: WebAccess) => (a.who === "everyone" ? "every Open WebUI account" : a.who === "group" ? `the Open WebUI group "${a.group}"` : "linked accounts only");
 const label = (u: Account) => (u.email && u.email !== u.name ? `${u.name} (${u.email})` : u.name);
 
 export function webAccountCommands(d: { owui: OpenWebUIClient; links: WebLinks }): SubcommandDef[] {
@@ -65,9 +68,9 @@ export function webAccountCommands(d: { owui: OpenWebUIClient; links: WebLinks }
         const before = d.links.get(account.id);
         d.links.set({ owuiId: account.id, owuiName: account.name, discordId: user.id, linkedBy: i.user.id, at: Date.now() });
         log.info(`ai: ${i.user.id} linked website account ${account.name} (${account.id}) to ${user.id}${before && before.discordId !== user.id ? ` (was ${before.discordId})` : ""}`);
-        const moved = before && before.discordId !== user.id ? `\nIt was linked to <@${before.discordId}> before.` : "";
+        const moved = before && before.discordId !== user.id ? `\nIt was linked to ${mention(before.discordId)} before.` : "";
         await i.editReply({
-          content: `🔗 Linked the website account **${label(account)}** to <@${user.id}>. Chatting on the website, they now get the same tools and powers as in Discord. What the bot shows appears as cards in the chat, and their requests get a live tracker card right there.${moved}`,
+          content: `🔗 Linked the website account **${label(account)}** to ${mention(user.id)}. Chatting on the website, they now get the same tools and powers as in Discord. What the bot shows appears as cards in the chat, and their requests get a live tracker card right there.${moved}`,
           allowedMentions: { parse: [] },
         });
       },
@@ -94,7 +97,7 @@ export function webAccountCommands(d: { owui: OpenWebUIClient; links: WebLinks }
         const gone = link && d.links.remove(link.owuiId);
         if (gone) log.info(`ai: ${i.user.id} unlinked website account ${gone.owuiName} (${gone.owuiId})`);
         await i.reply({
-          content: gone ? `🔓 Unlinked **${gone.owuiName}** from <@${gone.discordId}>. On the website it can only look things up now.` : `❌ No linked website account called "${raw}".`,
+          content: gone ? `🔓 Unlinked **${gone.owuiName}** from ${mention(gone.discordId)}. On the website it can only look things up now.` : `❌ No linked website account called "${raw}".`,
           flags: MessageFlags.Ephemeral,
           allowedMentions: { parse: [] },
         });
@@ -104,21 +107,58 @@ export function webAccountCommands(d: { owui: OpenWebUIClient; links: WebLinks }
       ...ADMIN,
       group: GROUP,
       name: "linked",
-      description: "List website accounts linked to Discord members",
+      description: "Who can use the AI on the website: linked accounts, and accounts let in without Discord",
       execute: async (i) => {
         const all = d.links.list();
-        const lines = all.map((l) => `• **${l.owuiName}** → <@${l.discordId}> · <t:${Math.floor(l.at / 1000)}:R>`);
-        await i.reply({
-          embeds: [
-            new EmbedBuilder()
-              .setColor(Colors.info)
-              .setTitle(`🌐 ${all.length} linked website account${all.length === 1 ? "" : "s"}`)
-              .setDescription(truncate(lines.join("\n") || "None yet. Use `/admin web link`.", 4000))
-              .setFooter({ text: "Accounts that aren't linked can only look things up on the website." }),
-          ],
-          flags: MessageFlags.Ephemeral,
-          allowedMentions: { parse: [] },
-        });
+        const linkedIds = new Set(all.map((l) => l.owuiId));
+        const lines = all.map((l) => `• **${l.owuiName}** → ${mention(l.discordId)} · <t:${Math.floor(l.at / 1000)}:R>`);
+        const own = Object.entries(d.links.people())
+          .filter(([id, p]) => !linkedIds.has(id) && d.links.allows(p.role, p.groups))
+          .map(([, p]) => `• **${p.name}**${p.role === "admin" ? " (admin)" : ""} · last seen <t:${Math.floor(p.seenAt / 1000)}:R>`);
+        const embed = new EmbedBuilder()
+          .setColor(Colors.info)
+          .setTitle(`🌐 Website access: ${ACCESS_LABEL(d.links.access())}`)
+          .setDescription(
+            truncate(
+              [`**Linked to Discord** (${all.length})`, ...(lines.length ? lines : ["None yet. `/admin web link`"]), "", `**On the website only** (${own.length})`, ...(own.length ? own : [d.links.access().who === "linked" ? "Off. `/admin web access` lets Open WebUI accounts in without Discord." : "Nobody has chatted yet."])].join("\n"),
+              4000,
+            ),
+          )
+          .setFooter({ text: "Everyone else can only look things up on the website." });
+        await i.reply({ embeds: [embed], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+      },
+    },
+    {
+      ...ADMIN,
+      group: GROUP,
+      name: "access",
+      description: "Let Open WebUI accounts use the AI fully without a Discord account",
+      build: (b) =>
+        b
+          .addStringOption((o) =>
+            o
+              .setName("who")
+              .setDescription("Who gets member powers on the website without Discord")
+              .setRequired(true)
+              .addChoices(
+                { name: "Only accounts linked to Discord (default)", value: "linked" },
+                { name: "Every Open WebUI account you've let in", value: "everyone" },
+                { name: "Only one Open WebUI group", value: "group" },
+              ),
+          )
+          .addStringOption((o) => o.setName("group").setDescription("The Open WebUI group's name (for 'Only one Open WebUI group')").setMaxLength(100)),
+      execute: async (i) => {
+        const who = i.options.getString("who", true) as WebAccess["who"];
+        const group = i.options.getString("group")?.trim();
+        if (who === "group" && !group) return void (await i.reply({ content: "❌ Give the group's name too (as it's spelled in Open WebUI → Admin → Users → Groups).", flags: MessageFlags.Ephemeral }));
+        const access: WebAccess = who === "group" ? { who, group } : { who };
+        d.links.setAccess(access);
+        log.info(`ai: ${i.user.id} set website access to ${ACCESS_LABEL(access)}`);
+        const more =
+          who === "linked"
+            ? "Accounts that aren't linked to a Discord member can only look things up."
+            : `${who === "group" ? `Accounts in **${group}**` : "Every Open WebUI account"} can now request, fix and use the bot's cards on the website without Discord, with member powers; Open WebUI admins get admin powers. Their requests show live tracker cards in the chat. Accounts still waiting for approval in Open WebUI (pending) get nothing. Linked accounts keep acting as their Discord member.`;
+        await i.reply({ content: `🌐 Website access: **${ACCESS_LABEL(access)}**.\n${more}`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
       },
     },
   ];

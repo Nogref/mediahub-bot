@@ -42,6 +42,7 @@ import { MissingStore } from "../missing/store.js";
 import { confirmedPlex as checkPlex } from "../redownload/gate.js";
 import { ADMIN } from "./parents.js";
 import { askHelperRow } from "../ai/pointer.js";
+import { mention, onWebsite } from "../core/people.js";
 
 const BIN_CACHE_MS = 5 * 60_000;
 
@@ -294,7 +295,7 @@ export const redownload: ModuleFactory = (ctx) => {
       oldFiles: s.oldFiles,
       oldGrabs: s.oldGrabs,
       bypassLimits: s.admin,
-      events: [{ at: Date.now(), text: `🙋 Requested by <@${s.userId}>${s.chosen === 0 ? "" : " (picked the release)"}` }],
+      events: [{ at: Date.now(), text: `🙋 Requested by ${mention(s.userId)}${s.chosen === 0 ? "" : " (picked the release)"}` }],
     });
     log.info(`redownload #${job.id}: ${s.userId} (${s.plexUsername ?? "no plex"}) → ${s.target.label} [${s.problem}]${s.details ? ` ${truncate(s.details, 120)}` : ""}`);
 
@@ -305,7 +306,9 @@ export const redownload: ModuleFactory = (ctx) => {
       (needsApproval ? "📨 Sent to the admins. " : "✅ On it! ") +
       (dmOk
         ? "I've sent this to your DMs too, where it keeps updating until it's done."
-        : "Your DMs are closed, so I can't send you updates there. Check `/redownload status` anytime, and I'll mention you in the announcements channel when it's done.");
+        : onWebsite(i)
+          ? "This card keeps you posted until it's done."
+          : "Your DMs are closed, so I can't send you updates there. Check `/redownload status` anytime, and I'll mention you in the announcements channel when it's done.");
     await i.editReply({ ...trackerPayload(job), content: header });
     tracker.attachReply(job.id, i, header);
     await engine.updateLog(job);
@@ -359,7 +362,7 @@ export const redownload: ModuleFactory = (ctx) => {
       }
       log.info(`redownload: ${i.user.id} banned ${arg}`);
       return void (await i.reply({
-        content: `🚫 <@${arg}> can no longer use redownloads${denied ? ` (and ${denied} waiting request${denied === 1 ? " was" : "s were"} denied)` : ""}. Anything already running keeps going; use its Cancel button to stop it. Undo with \`/admin redownloads unban\`.`,
+        content: `🚫 ${mention(arg)} can no longer use redownloads${denied ? ` (and ${denied} waiting request${denied === 1 ? " was" : "s were"} denied)` : ""}. Anything already running keeps going; use its Cancel button to stop it. Undo with \`/admin redownloads unban\`.`,
         flags: MessageFlags.Ephemeral,
         allowedMentions: { parse: [] },
       }));
@@ -387,7 +390,7 @@ export const redownload: ModuleFactory = (ctx) => {
   // ---- member: status / cancel ---------------------------------------------------------
   function jobLine(j: Job, withUser = false): string {
     const link = j.logChannelId && j.logMessageId && withUser ? ` · [log](https://discord.com/channels/${cfg.guildId}/${j.logChannelId}/${j.logMessageId})` : "";
-    return `${STATE_ICON[j.state] ?? "•"} **#${j.id}** ${truncate(j.target.label, 60)}${withUser ? ` · <@${j.discordUserId}>` : ""} · ${ts(j.finishedAt ?? j.updatedAt)}${link}`;
+    return `${STATE_ICON[j.state] ?? "•"} **#${j.id}** ${truncate(j.target.label, 60)}${withUser ? ` · ${mention(j.discordUserId)}` : ""} · ${ts(j.finishedAt ?? j.updatedAt)}${link}`;
   }
 
   async function status(i: ChatInputCommandInteraction) {
@@ -459,7 +462,7 @@ export const redownload: ModuleFactory = (ctx) => {
       .setDescription(
         [
           s.paused
-            ? `⏸️ **Paused** by <@${s.paused.by}> ${ts(s.paused.at)}${s.paused.reason ? `: ${s.paused.reason}` : ""}`
+            ? `⏸️ **Paused** by ${mention(s.paused.by)} ${ts(s.paused.at)}${s.paused.reason ? `: ${s.paused.reason}` : ""}`
             : s.requirePlex
               ? "▶️ Open to members with a linked Plex account on the share list"
               : "▶️ Open to every member of this server",
@@ -473,9 +476,9 @@ export const redownload: ModuleFactory = (ctx) => {
     if (active.length) e.addFields({ name: `Active (${active.length})`, value: truncate(active.map((j) => jobLine(j, true)).join("\n"), 1024) });
     const searches = new MissingStore(store).active();
     if (searches.length) {
-      e.addFields({ name: `/missing searches running (${searches.length})`, value: truncate(searches.map((j) => `🔎 **#${j.id}** ${truncate(j.target.label, 60)} · <@${j.discordUserId}> · ${j.state.replace("_", " ")}`).join("\n"), 1024) });
+      e.addFields({ name: `/missing searches running (${searches.length})`, value: truncate(searches.map((j) => `🔎 **#${j.id}** ${truncate(j.target.label, 60)} · ${mention(j.discordUserId)} · ${j.state.replace("_", " ")}`).join("\n"), 1024) });
     }
-    if (banned.length) e.addFields({ name: `Banned (${banned.length})`, value: truncate(banned.map(([id, b]) => `<@${id}>${b.reason ? `: ${b.reason}` : ""}`).join("\n"), 1024) });
+    if (banned.length) e.addFields({ name: `Banned (${banned.length})`, value: truncate(banned.map(([id, b]) => `${mention(id)}${b.reason ? `: ${b.reason}` : ""}`).join("\n"), 1024) });
     await i.editReply({ embeds: [e], allowedMentions: { parse: [] } });
   }
 
@@ -559,7 +562,7 @@ export const redownload: ModuleFactory = (ctx) => {
           const reason = i.options.getString("reason") ?? undefined;
           update((s) => (s.banned[u.id] = { by: i.user.id, reason, at: Date.now() }));
           log.info(`redownload: ${i.user.id} banned ${u.id}${reason ? ` (${reason})` : ""}`);
-          await i.reply({ content: `🚫 <@${u.id}> can no longer start redownloads.`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+          await i.reply({ content: `🚫 ${mention(u.id)} can no longer start redownloads.`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
         },
       },
       {
@@ -571,7 +574,7 @@ export const redownload: ModuleFactory = (ctx) => {
           const u = i.options.getUser("user", true);
           update((s) => delete s.banned[u.id]);
           log.info(`redownload: ${i.user.id} unbanned ${u.id}`);
-          await i.reply({ content: `✅ <@${u.id}> can use redownloads again.`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+          await i.reply({ content: `✅ ${mention(u.id)} can use redownloads again.`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
         },
       },
       {

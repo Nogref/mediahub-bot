@@ -25,6 +25,7 @@ import { trackerEmbed, type Tracker } from "./tracker.js";
 import { isHarmlessMessage, isNotUpgradeMessage, pickCandidates, readyToSwap } from "./select.js";
 import type { Job, JobState, RedownloadStore } from "./store.js";
 import type { QueueItem } from "./types.js";
+import { mention, pingable, isWebUser } from "../core/people.js";
 
 const MINUTE = 60_000;
 const SUPPRESS_ANNOUNCE_MS = 12 * 60 * MINUTE;
@@ -388,7 +389,7 @@ export class RedownloadEngine {
     job.finishedAt = Date.now();
     if (outcome) job.outcome = outcome;
     if (by) job.endedBy = by;
-    await this.event(job, { done: by ? "✅ Resolved" : "✅ Replaced", failed: "❌ Gave up", cancelled: `🛑 Cancelled${by ? ` by <@${by}>` : ""}`, denied: `🚫 Denied${by ? ` by <@${by}>` : ""}` }[state], state);
+    await this.event(job, { done: by ? "✅ Resolved" : "✅ Replaced", failed: "❌ Gave up", cancelled: `🛑 Cancelled${by ? ` by ${mention(by)}` : ""}`, denied: `🚫 Denied${by ? ` by ${mention(by)}` : ""}` }[state], state);
     await this.notifyRequester(job);
   }
 
@@ -425,7 +426,7 @@ export class RedownloadEngine {
   private async resolveLocked(job: Job, by: string): Promise<string> {
     if (job.state !== "needs_admin" && job.state !== "importing") return "That one doesn't need an admin.";
     const fixed = await this.replaced(job).catch(() => false);
-    await this.finish(job, "done", fixed ? `Finished by <@${by}>.` : `Marked resolved by <@${by}>.`, by, { blocklist: fixed });
+    await this.finish(job, "done", fixed ? `Finished by ${mention(by)}.` : `Marked resolved by ${mention(by)}.`, by, { blocklist: fixed });
     return "Marked resolved.";
   }
 
@@ -433,7 +434,7 @@ export class RedownloadEngine {
     const r = await this.exclusive(id, async (job) => {
       if (job.state !== "awaiting_approval") return "That one isn't waiting for approval any more.";
       job.approvedBy = by;
-      await this.event(job, `✅ Approved by <@${by}>`, "grabbing");
+      await this.event(job, `✅ Approved by ${mention(by)}`, "grabbing");
       return "Approved. It's on its way.";
     });
     if (r?.startsWith("Approved")) await this.tick(id);
@@ -522,14 +523,15 @@ export class RedownloadEngine {
     if (!line) return;
     const sent = await dm(this.d.client, job.discordUserId, job.trackerMessageId ? line : { embeds: [trackerEmbed(job)] });
     const fallback = this.d.fallbackChannel?.();
-    if (!sent && fallback) {
+    // Website people see it on their card; there's no one to @ on Discord.
+    if (!sent && fallback && !isWebUser(job.discordUserId)) {
       const ch = await this.d.client.channels.fetch(fallback).catch(() => null);
       if (ch?.isSendable()) {
         const text =
           job.state === "done"
-            ? `<@${job.discordUserId}> ${line.replace(/^✅ /, "✅ ")}`
-            : `<@${job.discordUserId}> your redownload of ${label} couldn't be finished. Your original is untouched. \`/redownload status\` has the details.`;
-        await (ch as SendableChannels).send({ content: text, allowedMentions: { users: [job.discordUserId] } }).catch(() => undefined);
+            ? `${mention(job.discordUserId)} ${line.replace(/^✅ /, "✅ ")}`
+            : `${mention(job.discordUserId)} your redownload of ${label} couldn't be finished. Your original is untouched. \`/redownload status\` has the details.`;
+        await (ch as SendableChannels).send({ content: text, allowedMentions: { users: pingable(job.discordUserId) } }).catch(() => undefined);
       }
     }
   }

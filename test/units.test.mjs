@@ -214,3 +214,17 @@ test("config: a pasted NAME=value line is read as just the value", async () => {
   }
 });
 
+
+test("people: website people are named, never @mentioned, pinged or DMed", async () => {
+  const { mention, pingable, isWebUser, setWebNames } = await import("../dist/core/people.js");
+  const { dm } = await import("../dist/core/discord.js");
+  setWebNames((id) => (id === "web:w1" ? "Wendy" : undefined));
+  assert.equal(mention("123"), "<@123>");
+  assert.equal(mention("web:w1"), "**Wendy** (website)");
+  assert.equal(mention("web:zz"), "**a website user** (website)");
+  assert.deepEqual(pingable("123", "web:w1", undefined), ["123"]);
+  assert.equal(isWebUser("web:w1"), true);
+  let fetched = false;
+  assert.equal(await dm({ users: { fetch: async () => { fetched = true; } } }, "web:w1", "hi"), false);
+  assert.equal(fetched, false);
+});

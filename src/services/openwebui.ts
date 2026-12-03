@@ -243,7 +243,14 @@ export class OpenWebUIClient {
       auth_type: "bearer",
       key: t.key,
       // Which chat (a Discord conversation, or a chat on the website) and which website user is asking.
-      headers: { "X-Chat-Id": "{{CHAT_ID}}", "X-OpenWebUI-User-Id": "{{USER_ID}}" },
+      // Name, role and groups let website accounts work without Discord (see /admin web access).
+      headers: {
+        "X-Chat-Id": "{{CHAT_ID}}",
+        "X-OpenWebUI-User-Id": "{{USER_ID}}",
+        "X-OpenWebUI-User-Name": "{{USER_NAME}}",
+        "X-OpenWebUI-User-Role": "{{USER_ROLE}}",
+        "X-OpenWebUI-User-Groups": "{{USER_GROUPS}}",
+      },
       config: {
         ...(prev?.config ?? {}),
         enable: true,

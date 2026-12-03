@@ -31,6 +31,7 @@ import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
 import { TtlCache } from "../core/ttlCache.js";
 import { ADMIN } from "./parents.js";
+import { mention } from "../core/people.js";
 
 const DAILY_LIMIT = 3;
 const SETTINGS_KEY = "suggestions.settings";
@@ -150,7 +151,7 @@ export const suggestions: ModuleFactory = ({ cfg, store, client, access }) => {
       .setColor(outcome ? Colors.muted : Colors.warn)
       .setTitle(truncate(`💡 Suggestion to review: ${s.title}`, 256))
       .setDescription(
-        `From <@${s.userId}>${s.details ? `\n\n${truncate(s.details, 2000)}` : ""}` +
+        `From ${mention(s.userId)}${s.details ? `\n\n${truncate(s.details, 2000)}` : ""}` +
           (s.flagged ? "\n\n⚠️ The family-friendly filter caught something in this. It can be cautious (e.g. *Moby Dick*), so check before posting." : "") +
           (outcome ? `\n\n**${outcome}**` : ""),
       )
@@ -524,7 +525,7 @@ export const suggestions: ModuleFactory = ({ cfg, store, client, access }) => {
             .map((r) => ({ s: load(r.id)!, n: r.n }))
             .map(({ s, n }) => {
               const where = s.channelId && s.messageId ? ` · [open](${channelLink(s.channelId, s.messageId)})` : s.status === "pending" ? " · waiting for review" : "";
-              return `**👍 ${n}** · #${s.id} ${truncate(s.title, 70)} · <@${s.userId}>${s.status === "considering" ? " · 👀" : ""}${where}`;
+              return `**👍 ${n}** · #${s.id} ${truncate(s.title, 70)} · ${mention(s.userId)}${s.status === "considering" ? " · 👀" : ""}${where}`;
             });
           await i.reply({
             embeds: [new EmbedBuilder().setColor(Colors.info).setTitle("💡 Top suggestions").setDescription(truncate(lines.join("\n") || "No open suggestions.", 4000))],

@@ -40,7 +40,7 @@ Two rules shape the design:
 | `/admin plex linked` · `/admin plex unlink user:@x` | 🔒 admin | Who's linked to which Plex account; unlink someone |
 | `/admin suggestions top` · `review on/off` | 🔒 admin | Most-liked open ideas; or have every suggestion wait for an admin before it's posted |
 | `/admin aurral link user:@x username:…` | 🔒 admin | Connect a member to an Aurral account they already have |
-| `/admin web link account:… [member:@x]` · `unlink` · `linked` | 🔒 admin | Link an Open WebUI website account to a Discord member, so the AI on the website works as them ([details](#on-the-open-webui-website-too)) |
+| `/admin web link account:… [member:@x]` · `unlink` · `linked` · `access` | 🔒 admin | Link an Open WebUI website account to a Discord member, or let Open WebUI accounts in without Discord ([details](#on-the-open-webui-website-too)) |
 
 🎟️ = admins and the Inviter role. 🔒 = admins. Everything else is open to every member.
 
@@ -333,7 +333,15 @@ The same tools work when you and your friends chat with the model on the Open We
 
 A **linked** account gets exactly what that member has in Discord: the same commands (`request_movie`, `missing`, `redownload_start`…), admin tools only for admins, and the same limits. Commands run as them, so a request on the website is their request. An account that **isn't linked** can only look things up (`find_title`, `library_search`, `recently_added`, `title_status`, `downloads`, `upcoming`, `recent_activity`), and the model is told to say an admin needs to link it.
 
-**Link your own account too.** Your Open WebUI account (the admin one) is an account like any other: until it's linked (`/admin web link account:<you>`, leaving out `member`), it only gets look-ups. The bot's log says so whenever an unlinked account chats: `ai: website account … isn't linked to a Discord member…`, with the command to run.
+**Friends without Discord.** Run `/admin web access` once to let Open WebUI accounts work on their own, no Discord account needed:
+
+- `who: Every Open WebUI account you've let in`: anyone with an account in Open WebUI. New sign-ups wait as *pending* until you approve them in Open WebUI (Admin → Users), and pending accounts get nothing, so this is safe as long as you make or approve the accounts yourself.
+- `who: Only one Open WebUI group` with `group: <name>`: just the people you put in that group (Open WebUI → Admin → Users → Groups).
+- `who: Only accounts linked to Discord`: the default.
+
+Those accounts get member powers: requests with live tracker cards, `/missing`, `/redownload`, `/report`, their own `/requests`, and the look-up cards. Open WebUI admins get admin powers. Discord-only commands (`/pings`, `/plex`) aren't offered to them. In admin logs and alerts they're named, e.g. **Alice** (website), instead of @mentioned, and nothing tries to DM them: the card in the chat is where they follow things. `/admin web linked` shows who's in. An account linked to a Discord member always acts as that member instead.
+
+**Link your own account too.** Your Open WebUI account (the admin one) is an account like any other: until it's linked (`/admin web link account:<you>`, leaving out `member`) or let in with `/admin web access`, it only gets look-ups. The bot's log says so whenever an unlinked account chats: `ai: website account … isn't linked to a Discord member…`, with the command to run.
 
 **Look-ups are cards too.** "Do we have…?", "what's downloading?", "what's new?", "what's coming out?" and the details of one title come back as cards: posters (from Plex itself for what's on Plex), ✅ On Plex with library, quality and when it was added, **Watch** links straight into Plex, **Request** buttons for what isn't there yet (the card then turns into the live tracker), **Details** for the full story of a title, and **Search again** / **Retry the download** when something's stuck. The downloads card, and a title's card while it downloads, stay live with progress bars. Accounts that aren't linked get these cards too, but tapping their buttons needs a linked account.
 

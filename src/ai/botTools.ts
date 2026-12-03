@@ -29,6 +29,11 @@ import { textOf, toolFailure, type ExtraTool, type ToolOutput } from "./arrTools
 import type { WebLinks } from "./webLinks.js";
 import { hasControl, type StoredCard, type WebCards } from "./webCards.js";
 import { CARD_APP_MIME, CARD_CSP, CARD_URI, cardAppHtml } from "./cardApp.js";
+import { websiteMember } from "./webMember.js";
+import { isWebUser, WEB_PREFIX } from "../core/people.js";
+
+/** Discord-only commands, not offered to people who only use the website. */
+const DISCORD_ONLY = /^(pings|plex)( |$)/;
 
 /** Where a tool result lists the cards it showed, for the card app. */
 export const CARDS_META = "mediahub/cards";
@@ -119,7 +124,7 @@ export interface Caller {
 
 const isWeb = (c: Caller) => c.where === "web";
 const NOT_LINKED =
-  "This website account isn't linked to a Discord member yet, so I can only look things up (find_title, library_search, title_status, downloads, upcoming, recently_added). To request or fix things, an admin links it with /admin web link in Discord.";
+  "This website account can only look things up for now (find_title, library_search, title_status, downloads, upcoming, recently_added). To request or fix things, an admin lets it in: /admin web link (to a Discord member) or /admin web access (Open WebUI accounts without Discord).";
 
 export interface BotToolsDeps {
   client: Client;
@@ -138,6 +143,8 @@ export interface BotToolsDeps {
   refreshTracker?: (requestId: number) => void;
   /** For naming website accounts in the log. */
   owui?: { searchUsers(query: string): Promise<Array<{ id: string; name: string; email?: string }>> };
+  /** ADMIN_ROLE_ID, for website admins' stand-in member. */
+  adminRoleId?: string;
 }
 
 export class BotTools {
@@ -171,10 +178,19 @@ export class BotTools {
       }));
   }
 
-  /** A website user, from Open WebUI's user ID (and the chat they're in). */
-  webCaller(owuiUserId: string, chatId: string): Caller {
-    const link = this.d.links?.get(owuiUserId);
-    return { id: `web:${chatId || owuiUserId}`, where: "web", ownerId: link?.discordId ?? "", ownerName: link?.owuiName ?? `website user ${owuiUserId.slice(0, 8)}`, owuiId: owuiUserId, inChat: Boolean(chatId) };
+  /**
+   * A website user, from what Open WebUI says about them: linked to a Discord member, let in
+   * on their own (/admin web access: they act as "web:<account>"), or look-ups only.
+   */
+  webCaller(owuiUserId: string, chatId: string, info: { name?: string; role?: string; groups?: string[] } = {}): Caller {
+    const links = this.d.links;
+    const link = links?.get(owuiUserId);
+    const base = { id: `web:${chatId || owuiUserId}`, where: "web" as const, owuiId: owuiUserId, inChat: Boolean(chatId) };
+    if (link) return { ...base, ownerId: link.discordId, ownerName: link.owuiName };
+    if (links && info.role !== undefined) links.remember(owuiUserId, { name: info.name || "Website user", role: info.role, groups: info.groups ?? [] });
+    const p = links?.person(owuiUserId);
+    if (p && links?.allows(p.role, p.groups)) return { ...base, ownerId: `${WEB_PREFIX}${owuiUserId}`, ownerName: p.name };
+    return { ...base, ownerId: "", ownerName: p?.name ?? `website user ${owuiUserId.slice(0, 8)}` };
   }
 
   async list(conv?: Caller): Promise<ToolDef[]> {
@@ -189,8 +205,9 @@ export class BotTools {
     const registry = this.d.registry();
     if (!registry) return [];
     const web = Boolean(conv && isWeb(conv));
+    const webOnly = Boolean(conv && isWebUser(conv.ownerId));
     const tools: ToolDef[] = registry.specs
-      .filter((s) => !BLOCKED.test(s.key) && this.allowed(member, s))
+      .filter((s) => !BLOCKED.test(s.key) && !(webOnly && DISCORD_ONLY.test(s.key)) && this.allowed(member, s))
       .map((s) => ({
         name: toolName(s.key),
         description: web
@@ -237,7 +254,13 @@ export class BotTools {
 
   private async member(userId: string): Promise<GuildMember | null> {
     const g = this.d.guild();
-    return g ? g.members.fetch(userId).catch(() => null) : null;
+    if (!g || !userId) return null;
+    if (isWebUser(userId)) {
+      // Someone who only uses the website: a stand-in member, while access lets them in.
+      const p = this.d.links?.person(userId.slice(WEB_PREFIX.length));
+      return p && this.d.links!.allows(p.role, p.groups) ? websiteMember(g, userId, { name: p.name, admin: p.role === "admin" }, this.d.adminRoleId) : null;
+    }
+    return g.members.fetch(userId).catch(() => null);
   }
 
   private spec(command: string): CommandSpec | undefined {
@@ -305,6 +328,7 @@ export class BotTools {
       }
       const spec = registry?.specs.find((s) => toolName(s.key) === name);
       if (!spec || BLOCKED.test(spec.key)) return fail(`There's no bot command called ${name}.`);
+      if (isWebUser(conv.ownerId) && DISCORD_ONLY.test(spec.key)) return fail(`/${spec.key} is about their Discord account, and they only use the website.`);
       if (!this.allowed(member, spec)) return fail(`They can't use /${spec.key} (it's for ${spec.gate === "admin" ? "admins" : "inviters"}).`);
       const users = new Map<string, User>();
       for (const o of spec.options as unknown as Array<{ name: string; type: number }>) {
@@ -414,7 +438,9 @@ export class BotTools {
       const users = await this.d.owui?.searchUsers("").catch(() => []);
       const u = users?.find((x) => x.id === id);
       const name = u ? `${u.name}${u.email && u.email !== u.name ? ` (${u.email})` : ""}` : id;
-      log.info(`ai: website account ${name} isn't linked to a Discord member, so it only gets look-ups (no requests or fixes). To link it: /admin web link account:${u?.email ?? u?.name ?? id} member:@them`);
+      log.info(
+        `ai: website account ${name} can only look things up (no requests or fixes). To let it in: /admin web link account:${u?.email ?? u?.name ?? id} member:@them (someone on Discord), or /admin web access (Open WebUI accounts without Discord).`,
+      );
     })();
   }
 
@@ -451,7 +477,19 @@ export class BotTools {
       const chatId = String(req.headers["x-chat-id"] ?? "").trim();
       const owuiUser = String(req.headers["x-openwebui-user-id"] ?? "").trim();
       // A Discord conversation's chat, or else someone on the website.
-      const conv: Caller | undefined = (chatId ? this.d.helper.byChatId(chatId) : undefined) ?? (owuiUser ? this.webCaller(owuiUser, chatId) : undefined);
+      const header = (name: string) => {
+        const raw = String(req.headers[name] ?? "").trim();
+        try {
+          return decodeURIComponent(raw); // Open WebUI percent-encodes non-ASCII
+        } catch {
+          return raw;
+        }
+      };
+      const info =
+        req.headers["x-openwebui-user-role"] !== undefined
+          ? { name: header("x-openwebui-user-name"), role: header("x-openwebui-user-role"), groups: header("x-openwebui-user-groups").split(",").map((g) => g.trim()).filter(Boolean) }
+          : {};
+      const conv: Caller | undefined = (chatId ? this.d.helper.byChatId(chatId) : undefined) ?? (owuiUser ? this.webCaller(owuiUser, chatId, info) : undefined);
       if (!conv) log.debug(`ai: bot tools called without a chat or user${chatId ? ` (chat ${chatId})` : ""}`);
       const batch = Array.isArray(body) ? body : [body];
       const answers = (await Promise.all(batch.map((m) => this.rpc(m as Record<string, unknown>, conv)))).filter(Boolean);
@@ -476,10 +514,12 @@ export class BotTools {
       const member = conv.ownerId ? await this.member(conv.ownerId) : null;
       if (member) {
         lines.push(
-          `- You're talking with ${member.displayName} on the website. Their account is linked to their Discord account, so commands run as them${this.isAdmin(member) ? " (they're an admin)" : ""}.`,
+          isWebUser(conv.ownerId)
+            ? `- You're talking with ${member.displayName} on the website. They don't use Discord: commands run as them${this.isAdmin(member) ? " (they're an admin)" : ""}, and never suggest Discord to them.`
+            : `- You're talking with ${member.displayName} on the website. Their account is linked to their Discord account, so commands run as them${this.isAdmin(member) ? " (they're an admin)" : ""}.`,
           "- What a command shows appears in the chat as a card with working buttons, and a request's card turns into its live tracker. Don't repeat what a card says: add a short line at most. Press a button for them with press_button only if they already said which one; otherwise let them tap it.",
         );
-      } else lines.push(`- This website account isn't linked to a Discord member, so only look-ups work. To request or fix things, an admin has to link it with /admin web link in Discord.`);
+      } else lines.push("- This website account can only look things up for now. To request or fix things, the server's admin has to let it in (they'll know how).");
     }
     return lines.join("\n");
   }

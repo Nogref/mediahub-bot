@@ -20,6 +20,7 @@ import type { ArrApi } from "../redownload/arr.js";
 import { friendlyQuality } from "../redownload/tracker.js";
 import { ENDED, logButtons, logEmbed, trackerPayload, trackerSignature } from "./render.js";
 import type { ItemState, MissingItem, MissingJob, MissingState, MissingStore } from "./store.js";
+import { mention, pingable, isWebUser, onWebsite } from "../core/people.js";
 
 type Json = Record<string, any>;
 
@@ -302,7 +303,7 @@ export class MissingEngine {
     await (ch as SendableChannels)
       .send({
         content: truncate(
-          `🟠 **${j.target.label}** (asked for by <@${j.discordUserId}>): nothing was out there in your quality profile, so I grabbed another quality to get it on Plex now:\n${lines.join("\n")}\n` +
+          `🟠 **${j.target.label}** (asked for by ${mention(j.discordUserId)}): nothing was out there in your quality profile, so I grabbed another quality to get it on Plex now:\n${lines.join("\n")}\n` +
             `-# Tagged **${OFF_PROFILE_TAG}** in ${app}. If upgrades are allowed in that quality profile, ${app} replaces it with your usual quality when that turns up.`,
           2000,
         ),
@@ -418,8 +419,8 @@ export class MissingEngine {
       partial: `🟡 ${imported} of ${j.items.length} arrived`,
       not_found: "😕 Nothing could be found",
       failed: "⚠️ Gave up",
-      cancelled: `🛑 Cancelled${by ? ` by <@${by}>` : ""}`,
-      denied: `🚫 Denied${by ? ` by <@${by}>` : ""}`,
+      cancelled: `🛑 Cancelled${by ? ` by ${mention(by)}` : ""}`,
+      denied: `🚫 Denied${by ? ` by ${mention(by)}` : ""}`,
     };
     await this.event(j, text[state], state);
     await this.notifyRequester(j);
@@ -447,7 +448,7 @@ export class MissingEngine {
     return this.exclusive(id, async (j) => {
       if (j.state !== "awaiting_approval") return "That one isn't waiting for approval any more.";
       j.approvedBy = by;
-      await this.event(j, `✅ Approved by <@${by}>`, "searching");
+      await this.event(j, `✅ Approved by ${mention(by)}`, "searching");
       return "Approved. Searching now.";
     }).then(async (r) => {
       if (r?.startsWith("Approved")) await this.tick(id);
@@ -543,7 +544,7 @@ export class MissingEngine {
     await (ch as SendableChannels)
       .send({
         content: truncate(
-          `🔎 <@${j.discordUserId}> asked for **${j.target.label}** and I couldn't get ${bad.length === j.items.length ? "it" : `${bad.length} of ${j.items.length}`}${link}:\n${lines.join("\n")}\n-# Check ${app} → Wanted / Activity, or grab it manually.`,
+          `🔎 ${mention(j.discordUserId)} asked for **${j.target.label}** and I couldn't get ${bad.length === j.items.length ? "it" : `${bad.length} of ${j.items.length}`}${link}:\n${lines.join("\n")}\n-# Check ${app} → Wanted / Activity, or grab it manually.`,
           2000,
         ),
         allowedMentions: { parse: [] },
@@ -572,9 +573,9 @@ export class MissingEngine {
     }
     const sent = await dm(this.d.client, j.discordUserId, line);
     const fallback = this.d.fallbackChannel?.();
-    if (!sent && fallback) {
+    if (!sent && fallback && !isWebUser(j.discordUserId)) {
       const ch = await this.d.client.channels.fetch(fallback).catch(() => null);
-      if (ch?.isSendable()) await (ch as SendableChannels).send({ content: `<@${j.discordUserId}> ${line}`, allowedMentions: { users: [j.discordUserId] } }).catch(() => undefined);
+      if (ch?.isSendable()) await (ch as SendableChannels).send({ content: `${mention(j.discordUserId)} ${line}`, allowedMentions: { users: pingable(j.discordUserId) } }).catch(() => undefined);
     }
   }
 
@@ -585,6 +586,7 @@ export class MissingEngine {
 
   /** DMs the tracker card. False when their DMs are closed. */
   async startTracker(j: MissingJob): Promise<boolean> {
+    if (isWebUser(j.discordUserId)) return false; // website people: their card is the tracker
     try {
       const user = await this.d.client.users.fetch(j.discordUserId);
       const m = await user.send(trackerPayload(j));
@@ -610,7 +612,7 @@ export class MissingEngine {
     const payload = trackerPayload(j);
     const reply = this.replies.get(j.id);
     if (reply) {
-      if (Date.now() - reply.at > 14 * MIN) this.replies.delete(j.id);
+      if (Date.now() - reply.at > 14 * MIN && !onWebsite(reply.i)) this.replies.delete(j.id);
       else await reply.i.editReply({ ...payload, content: ENDED.includes(j.state) ? "" : reply.header }).catch(() => this.replies.delete(j.id));
     }
     if (j.trackerChannelId && j.trackerMessageId) {

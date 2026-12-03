@@ -22,6 +22,7 @@ import type { ModuleFactory } from "../core/module.js";
 import { RedownloadStore } from "../redownload/store.js";
 import { plexTvFor } from "../services/plextv.js";
 import { ADMIN } from "./parents.js";
+import { mention } from "../core/people.js";
 
 const PIN_WAIT_MS = 10 * 60_000;
 const POLL_MS = 3000;
@@ -157,7 +158,7 @@ export const plexLink: ModuleFactory = (ctx) => {
         description: "List members with a linked Plex account",
         execute: async (i) => {
           const all = rstore.links();
-          const lines = all.map((l) => `${l.hasAccess ? "✅" : "❌"} <@${l.discordUserId}> → **${l.plexUsername}** · checked ${ts(l.verifiedAt)}`);
+          const lines = all.map((l) => `${l.hasAccess ? "✅" : "❌"} ${mention(l.discordUserId)} → **${l.plexUsername}** · checked ${ts(l.verifiedAt)}`);
           await i.reply({
             embeds: [
               new EmbedBuilder()
@@ -180,7 +181,7 @@ export const plexLink: ModuleFactory = (ctx) => {
           const u = i.options.getUser("user", true);
           rstore.deleteLink(u.id);
           log.info(`plex: ${i.user.id} unlinked ${u.id}'s Plex account`);
-          await i.reply({ content: `🔓 Unlinked <@${u.id}>'s Plex account.`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+          await i.reply({ content: `🔓 Unlinked ${mention(u.id)}'s Plex account.`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
         },
       },
     ],

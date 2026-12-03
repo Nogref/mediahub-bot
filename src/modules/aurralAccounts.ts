@@ -15,6 +15,7 @@ import { ApiError } from "../core/http.js";
 import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
 import { ADMIN, INVITE } from "./parents.js";
+import { mention } from "../core/people.js";
 
 const ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no look-alikes
 
@@ -69,7 +70,7 @@ export const aurralAccounts: ModuleFactory = ({ services, store, cfg, client }) 
       await i.editReply(
         self
           ? { content: "", embeds: [loginEmbed(existing.username)] }
-          : { content: `<@${target.id}> already has an Aurral account (\`${existing.username}\`).`, allowedMentions: { parse: [] } },
+          : { content: `${mention(target.id)} already has an Aurral account (\`${existing.username}\`).`, allowedMentions: { parse: [] } },
       );
       return;
     }
@@ -95,17 +96,17 @@ export const aurralAccounts: ModuleFactory = ({ services, store, cfg, client }) 
     log.info(`aurral: created account "${username}" for Discord user ${target.id} (by ${i.user.id})`);
 
     const sent = await dm(client, target.id, {
-      content: self ? undefined : `<@${i.user.id}> set you up with an Aurral account for the music library.`,
+      content: self ? undefined : `${mention(i.user.id)} set you up with an Aurral account for the music library.`,
       embeds: [loginEmbed(created.username ?? username, password)],
     });
     if (sent) {
-      await i.editReply(self ? "📬 Done! I've sent your login in a DM." : `📬 Created \`${username}\` and sent the login to <@${target.id}> by DM.`);
+      await i.editReply(self ? "📬 Done! I've sent your login in a DM." : `📬 Created \`${username}\` and sent the login to ${mention(target.id)} by DM.`);
     } else if (self) {
       // DMs closed: this reply is private, so it's safe to show here.
       await i.editReply({ content: "Your DMs are closed, so here's your login (only you can see this):", embeds: [loginEmbed(created.username ?? username, password)] });
     } else {
       await i.editReply({
-        content: `Created \`${username}\`, but <@${target.id}> has DMs closed. Pass this on privately:`,
+        content: `Created \`${username}\`, but ${mention(target.id)} has DMs closed. Pass this on privately:`,
         embeds: [loginEmbed(created.username ?? username, password)],
         allowedMentions: { parse: [] },
       });
@@ -153,7 +154,7 @@ export const aurralAccounts: ModuleFactory = ({ services, store, cfg, client }) 
           const user = (await aurral!.users()).find((u) => u.username.toLowerCase() === wanted);
           if (!user) return void (await i.editReply(`No Aurral account called \`${wanted}\`.`));
           store.saveAurralAccount(target.id, user.id, user.username, i.user.id);
-          await i.editReply({ content: `🔗 <@${target.id}> is now linked to the Aurral account \`${user.username}\`.`, allowedMentions: { parse: [] } });
+          await i.editReply({ content: `🔗 ${mention(target.id)} is now linked to the Aurral account \`${user.username}\`.`, allowedMentions: { parse: [] } });
         },
       },
     ],

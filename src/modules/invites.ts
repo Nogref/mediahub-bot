@@ -25,6 +25,7 @@ import { log } from "../core/logger.js";
 import { INVITE } from "./parents.js";
 import type { ModuleFactory } from "../core/module.js";
 import { inviteIsValid, wizarrDate, type WizarrInvitation } from "../services/wizarr.js";
+import { mention } from "../core/people.js";
 
 const PARENT = INVITE;
 
@@ -133,7 +134,7 @@ export const invites: ModuleFactory = ({ services, store, cfg, client, access })
             .setColor(Colors.plex)
             .setTitle(`🎟️ You're invited to ${truncate(i.guild?.name ?? "our", 80)}'s Plex`)
             .setDescription(
-              `<@${i.user.id}> sent you an invite. Open the link and follow the steps: it takes a couple of minutes, and you'll need a free Plex account.\n\n${url}`,
+              `${mention(i.user.id)} sent you an invite. Open the link and follow the steps: it takes a couple of minutes, and you'll need a free Plex account.\n\n${url}`,
             )
             .addFields(
               { name: "Link works", value: expiresMs ? `until ${ts(expiresMs, "f")}` : "until it's used", inline: true },
@@ -143,8 +144,8 @@ export const invites: ModuleFactory = ({ services, store, cfg, client, access })
         components: linkRow,
       });
       delivery = sent
-        ? `📬 Sent to <@${target.id}> by DM.`
-        : `⚠️ I couldn't DM <@${target.id}> (they probably have DMs from server members turned off). Pass this link along yourself:`;
+        ? `📬 Sent to ${mention(target.id)} by DM.`
+        : `⚠️ I couldn't DM ${mention(target.id)} (they probably have DMs from server members turned off). Pass this link along yourself:`;
     }
 
     const embed = new EmbedBuilder()
@@ -160,8 +161,8 @@ export const invites: ModuleFactory = ({ services, store, cfg, client, access })
     if (!wizarr!.hasPublicUrl) embed.setFooter({ text: "WIZARR_PUBLIC_URL isn't set, so this link uses the internal address." });
     await i.editReply({ embeds: [embed], components: linkRow });
     await audit(
-      `🎟️ <@${i.user.id}> created invite **${name}** (\`${inv.code}\`, ${inv.unlimited ? "unlimited uses" : "single use"}, ${expiryText(inv)})` +
-        `${target ? ` for <@${target.id}>` : ""}.`,
+      `🎟️ ${mention(i.user.id)} created invite **${name}** (\`${inv.code}\`, ${inv.unlimited ? "unlimited uses" : "single use"}, ${expiryText(inv)})` +
+        `${target ? ` for ${mention(target.id)}` : ""}.`,
     );
   }
 
@@ -179,7 +180,7 @@ export const invites: ModuleFactory = ({ services, store, cfg, client, access })
     const lines = active
       .sort((a, b) => (wizarrDate(a.inv.expires) ?? Infinity) - (wizarrDate(b.inv.expires) ?? Infinity))
       .map((r) => {
-        const who = [r.forUserId ? `for <@${r.forUserId}>` : "", admin && r.createdBy ? `by <@${r.createdBy}>` : ""].filter(Boolean).join(" ");
+        const who = [r.forUserId ? `for ${mention(r.forUserId)}` : "", admin && r.createdBy ? `by ${mention(r.createdBy)}` : ""].filter(Boolean).join(" ");
         return (
           `✅ **${r.name ?? r.inv.code}**${r.name ? ` · \`${r.inv.code}\`` : ""} · ${r.inv.unlimited ? "unlimited uses" : "1 use left"} · ${expiryText(r.inv)}` +
           `${who ? ` · ${who}` : ""}\n${wizarr!.inviteLink(r.inv)}`
@@ -208,7 +209,7 @@ export const invites: ModuleFactory = ({ services, store, cfg, client, access })
     store.deleteInvite(hit.inv.id);
     const label = hit.name ? `**${hit.name}** (\`${hit.inv.code}\`)` : `\`${hit.inv.code}\``;
     await i.editReply(`🗑️ Revoked invite ${label}. The link no longer works.`);
-    await audit(`🗑️ <@${i.user.id}> revoked invite ${label}.`);
+    await audit(`🗑️ ${mention(i.user.id)} revoked invite ${label}.`);
   }
 
   async function autocomplete(i: AutocompleteInteraction) {

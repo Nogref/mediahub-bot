@@ -35,6 +35,7 @@ import { loadSettings } from "../redownload/policy.js";
 import { RedownloadStore } from "../redownload/store.js";
 import { plexTvFor } from "../services/plextv.js";
 import { askHelperRow } from "../ai/pointer.js";
+import { mention, onWebsite } from "../core/people.js";
 
 type Json = Record<string, any>;
 
@@ -350,7 +351,7 @@ export const missing: ModuleFactory = (ctx) => {
       target: { ...s.target, wholeSeason: s.target.wholeSeason && items.length === s.available.length },
       items,
       state: approvals ? "awaiting_approval" : "searching",
-      events: [{ at: Date.now(), text: `🙋 Requested by <@${s.userId}>` }],
+      events: [{ at: Date.now(), text: `🙋 Requested by ${mention(s.userId)}` }],
       bypassLimits: s.admin,
     });
     log.info(`missing #${job.id}: ${s.userId} → ${job.target.label} (${items.length} item${items.length === 1 ? "" : "s"})`);
@@ -358,7 +359,7 @@ export const missing: ModuleFactory = (ctx) => {
     const dmOk = await engine.startTracker(job);
     const header =
       (approvals ? "📨 Sent to the admins. " : "✅ On it! ") +
-      (dmOk ? "I've sent this to your DMs too, where it keeps updating." : "Your DMs are closed, so check `/missing` anytime to see how it's going.");
+      (dmOk ? "I've sent this to your DMs too, where it keeps updating." : onWebsite(i) ? "This card keeps you posted until it's done." : "Your DMs are closed, so check `/missing` anytime to see how it's going.");
     await i.editReply({ ...trackerPayload(job), content: header });
     engine.attachReply(job.id, i, header);
     await engine.updateLog(job);

@@ -34,6 +34,7 @@ import type { ModuleFactory } from "../core/module.js";
 import { TtlCache } from "../core/ttlCache.js";
 import { SETUP } from "./parents.js";
 import { isHelperThread } from "../ai/helper.js";
+import { mention, pingable } from "../core/people.js";
 
 const KEY = "commandsOnly";
 const DM_COOLDOWN_MS = 6 * 3_600_000;
@@ -102,7 +103,7 @@ export const commandsOnly: ModuleFactory = ({ cfg, store, client }) => {
     const ch = msg.channel;
     if (!ch.isSendable()) return;
     const note = await ch
-      .send({ content: `<@${userId}> this channel is just for bot commands, so your message was removed. Type **/** to see them.`, allowedMentions: { users: [userId] } })
+      .send({ content: `${mention(userId)} this channel is just for bot commands, so your message was removed. Type **/** to see them.`, allowedMentions: { users: pingable(userId) } })
       .catch(() => null);
     if (note) setTimeout(() => void note.delete().catch(() => undefined), NOTE_LIFETIME_MS).unref();
   }

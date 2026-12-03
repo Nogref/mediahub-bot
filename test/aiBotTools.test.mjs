@@ -94,7 +94,13 @@ test("the bot adds its commands to Open WebUI (with the chat ID header) and Open
   assert.equal(conn.auth_type, "bearer");
   assert.equal(conn.key, env.store.kvGet("ai.botToolsKey"));
   assert.match(conn.key, /^mh_/);
-  assert.deepEqual(conn.headers, { "X-Chat-Id": "{{CHAT_ID}}", "X-OpenWebUI-User-Id": "{{USER_ID}}" });
+  assert.deepEqual(conn.headers, {
+    "X-Chat-Id": "{{CHAT_ID}}",
+    "X-OpenWebUI-User-Id": "{{USER_ID}}",
+    "X-OpenWebUI-User-Name": "{{USER_NAME}}",
+    "X-OpenWebUI-User-Role": "{{USER_ROLE}}",
+    "X-OpenWebUI-User-Groups": "{{USER_GROUPS}}",
+  });
   assert.equal(conn.info.id, "mediahub-bot");
   assert.equal(conn.config.enable, true);
   // Everyone on the website may connect; the bot decides what each person can do.
@@ -228,7 +234,7 @@ test("website: an account nobody linked can look things up, nothing more", async
   for (const [name, args] of [["request_movie", { query: "heat" }], ["search_again", { ref: "movie/949" }], ["list_releases", { ref: "movie/949" }]]) {
     const r = await callTool(env, web(env, "w1"), name, args);
     assert.equal(r.isError, true, name);
-    assert.match(r.content[0].text, /isn't linked to a Discord member yet[\s\S]*\/admin web link/, name);
+    assert.match(r.content[0].text, /can only look things up for now[\s\S]*\/admin web link[\s\S]*\/admin web access/, name);
   }
   // Look-ups work.
   const found = await callTool(env, web(env, "w1"), "library_search", { query: "heat" });
@@ -237,7 +243,7 @@ test("website: an account nobody linked can look things up, nothing more", async
   // And the instructions Open WebUI adds to the prompt say so.
   const init = await (await rpc(env, { jsonrpc: "2.0", id: 3, method: "initialize", params: {} }, web(env, "w1"))).json();
   assert.match(init.result.instructions, /Never say something isn't on Plex until library_search/);
-  assert.match(init.result.instructions, /isn't linked to a Discord member, so only look-ups work/);
+  assert.match(init.result.instructions, /can only look things up for now/);
 });
 
 test("website: /admin web link gives an account its member's tools; commands run as them", async () => {
@@ -396,7 +402,7 @@ test("website cards: an unlinked account can't tap, and an admin can look", asyn
   const un = fakeInteraction({ options: { account: "w1" }, userId: "admin1" });
   await env.ai.subcommands.find((s) => s.name === "unlink").execute(un);
   const r = await read(env, web(env, "w1"), `mediahub://press/${id}?button=seerr:movie:603&n=abcdef123456`);
-  assert.match(r.error, /isn't linked to a Discord member yet/);
+  assert.match(r.error, /can only look things up for now/);
   assert.equal((await read(env, web(env, "w1"), "mediahub://nothing/here")).rpcError.code, -32002);
 });
 
@@ -471,4 +477,64 @@ test("look-up cards: the downloads card stays live", async () => {
   env.ai.botTools.lookups.clear(); // the few seconds' shared answer has run out
   const done = await read(env, me, `mediahub://card/${first.card.id}`);
   assert.equal(done.card.embeds[0].description, "Nothing is downloading right now.");
+});
+
+// ---- website accounts without Discord ------------------------------------------------------
+
+const person = (user, role = "user", groups = "", chat = "site-chat-1", name = "Wendy") => ({ "x-chat-id": chat, "x-openwebui-user-id": user, "x-openwebui-user-name": encodeURIComponent(name), "x-openwebui-user-role": role, "x-openwebui-user-groups": groups });
+async function access(env, who, group) {
+  const i = fakeInteraction({ options: { who, group }, userId: "admin1" });
+  await env.ai.subcommands.find((s) => s.name === "access").execute(i);
+  return i.last().content;
+}
+
+test("no Discord: with /admin web access, an Open WebUI account requests from a card and gets the live tracker", async () => {
+  const env = await setup();
+  const me = person("w1", "user", "", "site-chat-1", "Wéndy");
+  assert.ok(!(await toolNames(env, me)).includes("request_movie"), "linked accounts only, by default");
+  assert.match(await access(env, "everyone"), /Website access: \*\*every Open WebUI account\*\*[\s\S]*without Discord/);
+  const names = await toolNames(env, me);
+  for (const n of ["request_movie", "request_series", "press_button", "find_title"]) assert.ok(names.includes(n), n);
+  for (const n of ["pings", "plex"]) assert.ok(!names.some((x) => x === n || x.startsWith(`${n}_`)), `${n} is Discord-only`);
+  const init = await (await rpc(env, { jsonrpc: "2.0", id: 3, method: "initialize", params: {} }, me)).json();
+  assert.match(init.result.instructions, /talking with Wéndy on the website\. They don't use Discord/);
+
+  const result = await callTool(env, me, "request_movie", { query: "matrix" });
+  const id = cardOf(result).card.id;
+  const tapped = await read(env, me, `mediahub://press/${id}?button=${encodeURIComponent("seerr:movie:603")}&n=webonly-tap-1`);
+  assert.equal(tapped.error, undefined, tapped.error);
+  const live = await until(async () => {
+    const r = await read(env, me, `mediahub://card/${id}`);
+    return r.card?.tracker ? r : undefined;
+  });
+  assert.equal(live.card.content, "✅ Requested! This card keeps you posted until it's ready.");
+  const req = env.store.pendingRequests().find((r) => r.tmdbId === 603);
+  assert.equal(req.discordUserId, "web:w1", "their own request");
+  assert.equal(env.posts.filter((p) => p.channelId?.startsWith("dm-web")).length, 0, "nothing tries to DM them");
+  // The same account in another chat (or the card's own reads) is the same person.
+  assert.ok((await toolNames(env, person("w1", "user", "", "chat-2"))).includes("request_movie"));
+});
+
+test("no Discord: pending accounts get nothing more, groups narrow it, Open WebUI admins are admins, and it can be switched off", async () => {
+  const env = await setup({ arrApps: true });
+  await access(env, "everyone");
+  assert.ok(!(await toolNames(env, person("p1", "pending"))).includes("request_movie"), "not approved in Open WebUI yet");
+  const admin = await toolNames(env, person("a1", "admin", "", "c", "Owner"));
+  assert.ok(admin.includes("list_releases"), "Open WebUI admins get the admin tools");
+  assert.ok(!(await toolNames(env, person("w1"))).includes("list_releases"));
+
+  assert.match(await access(env, "group", "Plex Friends"), /the Open WebUI group "Plex Friends"/);
+  assert.ok(!(await toolNames(env, person("w2", "user", "Family"))).includes("request_movie"));
+  assert.ok((await toolNames(env, person("w3", "user", "Family,plex%20friends"))).includes("request_movie"), "group names: any case");
+  assert.match((await (async () => { const i = fakeInteraction({ options: { who: "group" }, userId: "admin1" }); await env.ai.subcommands.find((s) => s.name === "access").execute(i); return i.last().content; })()), /Give the group's name/);
+
+  // /admin web linked lists them.
+  const listed = fakeInteraction({ userId: "admin1" });
+  await env.ai.subcommands.find((s) => s.name === "linked").execute(listed);
+  const embed = json(listed.last().embeds[0]);
+  assert.match(embed.title, /Website access: the Open WebUI group "Plex Friends"/);
+  assert.match(embed.description, /On the website only[\s\S]*\*\*Wendy\*\*/);
+
+  await access(env, "linked");
+  assert.ok(!(await toolNames(env, person("w3", "user", "Plex Friends"))).includes("request_movie"), "switched off again");
 });
