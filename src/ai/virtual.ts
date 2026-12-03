@@ -180,6 +180,16 @@ class VirtualBase {
     return { channelId: ch.id, messageId: this.original.handle.id };
   }
 
+  /** Where a request's tracker should live, for a message this command posted (a follow-up). */
+  trackerHomeFor(messageId: string, requestId: number): TrackerHome | undefined {
+    if (this.d.web) {
+      const web = this.d.web;
+      return { web: (header) => web.bindTracker(messageId, requestId, header) };
+    }
+    const ch = this.d.channel;
+    return ch && ch.type === ChannelType.DM ? { channelId: ch.id, messageId } : undefined;
+  }
+
   /** A card on the Open WebUI website (no 15-minute limit on edits). */
   isWebCard() {
     return Boolean(this.d.web);

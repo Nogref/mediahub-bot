@@ -79,7 +79,7 @@ test("command set: everything registers, gates set, admin-only commands hidden f
     "/admin suggestions review", "/admin suggestions top",
     "/aurral", "/help", "/invite aurral", "/invite create", "/invite list", "/invite revoke",
     "/pings", "/plex", "/plezy", "/random movie", "/redownload start", "/redownload status", "/report",
-    "/request album", "/request movie", "/request series", "/requests",
+    "/request album", "/request collection", "/request movie", "/request series", "/requests",
     "/setup announcements", "/setup channels", "/setup commands-only", "/setup edit", "/setup help", "/setup links", "/setup pings", "/setup plezy", "/setup reset", "/setup show",
     "/setup stats", "/setup statusboard", "/setup welcome",
     "/stats", "/status", "/suggest",
@@ -104,7 +104,7 @@ test("missing services drop their commands", () => {
   const usages = registry.help.map((h) => h.usage).sort();
   assert.deepEqual(usages, [
     "/admin suggestions review", "/admin suggestions top",
-    "/help", "/pings", "/plezy", "/report", "/request movie", "/request series", "/requests",
+    "/help", "/pings", "/plezy", "/report", "/request collection", "/request movie", "/request series", "/requests",
     "/setup announcements", "/setup channels", "/setup commands-only", "/setup edit", "/setup help", "/setup links", "/setup pings", "/setup plezy", "/setup reset", "/setup show", "/setup stats", "/setup statusboard", "/setup welcome",
     "/stats", "/status", "/suggest",
   ]);

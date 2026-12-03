@@ -248,6 +248,7 @@ export class OpenWebUIClient {
         "X-Chat-Id": "{{CHAT_ID}}",
         "X-OpenWebUI-User-Id": "{{USER_ID}}",
         "X-OpenWebUI-User-Name": "{{USER_NAME}}",
+        "X-OpenWebUI-User-Email": "{{USER_EMAIL}}",
         "X-OpenWebUI-User-Role": "{{USER_ROLE}}",
         "X-OpenWebUI-User-Groups": "{{USER_GROUPS}}",
       },

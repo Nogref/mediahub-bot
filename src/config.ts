@@ -33,6 +33,8 @@ export interface Config {
   seerr?: KeyedServiceConfig & { publicUrl?: string; attributeUsers: boolean };
   plex?: ServiceConfig & { token: string; movieLibraries: string[] };
   tautulli?: KeyedServiceConfig;
+  /** Subtitles: /subtitles finds, replaces and re-times them. */
+  bazarr?: KeyedServiceConfig & { language: string };
   lidarr?: KeyedServiceConfig & {
     rootFolder?: string;
     qualityProfile?: string;
@@ -304,6 +306,10 @@ export function loadConfig(): Config {
         ? { url: plexUrl, token: plexToken, movieLibraries: list("PLEX_MOVIE_LIBRARIES") }
         : undefined,
     tautulli: keyed("TAUTULLI"),
+    bazarr: (() => {
+      const k = keyed("BAZARR");
+      return k && { ...k, language: (env("BAZARR_LANGUAGE") ?? "en").toLowerCase().slice(0, 3) };
+    })(),
     lidarr: lidarrBase && {
       ...lidarrBase,
       rootFolder: env("LIDARR_ROOT_FOLDER"),

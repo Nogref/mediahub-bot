@@ -10,9 +10,30 @@ export interface HealthCheckable {
   health(): Promise<void>;
 }
 
+/** What Tautulli's get_activity says (the fields the bot uses). */
+export interface TautulliActivity {
+  stream_count?: number | string;
+  stream_count_transcode?: number | string;
+  stream_count_direct_play?: number | string;
+  stream_count_direct_stream?: number | string;
+  total_bandwidth?: number | string;
+  wan_bandwidth?: number | string;
+  sessions?: Array<Record<string, any>>;
+}
+
 export class TautulliClient implements HealthCheckable {
   readonly name = "Tautulli";
   constructor(private readonly cfg: NonNullable<Config["tautulli"]>) {}
+
+  /** Who's watching what right now, and how (direct play or converted, and why). */
+  async activity(): Promise<TautulliActivity> {
+    const res = await request<{ response?: { result?: string; message?: string; data?: TautulliActivity } }>(this.name, `${this.cfg.url}/api/v2`, {
+      query: { apikey: this.cfg.apiKey, cmd: "get_activity" },
+      timeoutMs: 10_000,
+    });
+    if (res.response?.result !== "success") throw new ApiError(this.name, "http", `Tautulli says: ${res.response?.message ?? "not OK"}`);
+    return res.response.data ?? {};
+  }
 
   async health(): Promise<void> {
     const res = await request<{ response?: { result?: string; message?: string } }>(this.name, `${this.cfg.url}/api/v2`, {

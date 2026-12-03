@@ -182,12 +182,12 @@ export class BotTools {
    * A website user, from what Open WebUI says about them: linked to a Discord member, let in
    * on their own (/admin web access: they act as "web:<account>"), or look-ups only.
    */
-  webCaller(owuiUserId: string, chatId: string, info: { name?: string; role?: string; groups?: string[] } = {}): Caller {
+  webCaller(owuiUserId: string, chatId: string, info: { name?: string; email?: string; role?: string; groups?: string[] } = {}): Caller {
     const links = this.d.links;
     const link = links?.get(owuiUserId);
     const base = { id: `web:${chatId || owuiUserId}`, where: "web" as const, owuiId: owuiUserId, inChat: Boolean(chatId) };
     if (link) return { ...base, ownerId: link.discordId, ownerName: link.owuiName };
-    if (links && info.role !== undefined) links.remember(owuiUserId, { name: info.name || "Website user", role: info.role, groups: info.groups ?? [] });
+    if (links && info.role !== undefined) links.remember(owuiUserId, { name: info.name || "Website user", ...(info.email ? { email: info.email } : {}), role: info.role, groups: info.groups ?? [] });
     const p = links?.person(owuiUserId);
     if (p && links?.allows(p.role, p.groups)) return { ...base, ownerId: `${WEB_PREFIX}${owuiUserId}`, ownerName: p.name };
     return { ...base, ownerId: "", ownerName: p?.name ?? `website user ${owuiUserId.slice(0, 8)}` };
@@ -487,7 +487,7 @@ export class BotTools {
       };
       const info =
         req.headers["x-openwebui-user-role"] !== undefined
-          ? { name: header("x-openwebui-user-name"), role: header("x-openwebui-user-role"), groups: header("x-openwebui-user-groups").split(",").map((g) => g.trim()).filter(Boolean) }
+          ? { name: header("x-openwebui-user-name"), email: header("x-openwebui-user-email") || undefined, role: header("x-openwebui-user-role"), groups: header("x-openwebui-user-groups").split(",").map((g) => g.trim()).filter(Boolean) }
           : {};
       const conv: Caller | undefined = (chatId ? this.d.helper.byChatId(chatId) : undefined) ?? (owuiUser ? this.webCaller(owuiUser, chatId, info) : undefined);
       if (!conv) log.debug(`ai: bot tools called without a chat or user${chatId ? ` (chat ${chatId})` : ""}`);
@@ -508,7 +508,8 @@ export class BotTools {
       intro,
       '- "Do we have X?" / "is X on Plex?": find_title and library_search check Plex\'s own library and mark what\'s there with ✅ on Plex. Never say something isn\'t on Plex until library_search with a shorter or differently spelled title (no "The", no year, no subtitle) also finds nothing. If there\'s a close match (another year, a sequel, the US version), name it instead of saying no.',
       "- Anything about one title: find_title gives its ref (movie/438631, show/1399); title_status with the ref shows Plex (season by season for shows), requests, downloads and a Diagnosis with Next steps. Follow the Next steps, then run title_status again to check before you answer.",
-      "- Ask for new titles with request_movie or request_series (they show the request card); never add titles to Radarr or Sonarr another way.",
+      "- Buffering or bad quality while watching: playback_check while it's playing. \"What should I watch?\": what_to_watch. A whole series of films: request_collection. Subtitle trouble: subtitles.",
+      "- Ask for new titles with request_movie or request_series (they show the request card); never add titles to Radarr or Sonarr another way. Already requested by someone else? Requesting it again gives them their own live tracker (🔔 Notify me) instead of asking twice.",
     ];
     if (conv) {
       const member = conv.ownerId ? await this.member(conv.ownerId) : null;

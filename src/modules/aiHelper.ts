@@ -38,6 +38,7 @@ import { OpenWebUIClient, type TurnResult } from "../services/openwebui.js";
 import { AiHelper, BOT_TOOLS_ID, type Conversation, type Outlet } from "../ai/helper.js";
 import { BotTools, botToolsKey } from "../ai/botTools.js";
 import { arrTools, textOf, toolFailure } from "../ai/arrTools.js";
+import { playbackTools } from "../ai/playback.js";
 import { LibraryIndex } from "../ai/library.js";
 import { WebLinks } from "../ai/webLinks.js";
 import { WebCards } from "../ai/webCards.js";
@@ -171,7 +172,8 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
     const links = new WebLinks(store);
     // Website people are named in Discord messages (admin logs and the like) instead of @mentioned.
     setWebNames((id) => links.person(id.slice(WEB_PREFIX.length))?.name);
-    const extra = arrTools({
+    const extra = [
+      ...arrTools({
       seerr: services.seerr,
       library,
       plex: services.plex,
@@ -179,7 +181,21 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       sonarr: adapters.sonarr?.api,
       store,
       name: async (id) => (isWebUser(id) ? (links.person(id.slice(WEB_PREFIX.length))?.name ?? "a website user") : ((await guild()?.members.fetch(id).catch(() => null))?.displayName ?? "a member")),
-    });
+      }),
+      // "Why is it buffering?": their stream, from Tautulli (or Plex itself).
+      ...playbackTools({
+        tautulli: services.tautulli,
+        plex: services.plex,
+        who: async (id) => {
+          if (isWebUser(id)) {
+            const p = links.person(id.slice(WEB_PREFIX.length));
+            return { name: p?.name, email: p?.email };
+          }
+          const member = await guild()?.members.fetch(id).catch(() => null);
+          return { plexUsername: rstore.link(id)?.plexUsername, name: member?.displayName };
+        },
+      }),
+    ];
     // (made before the tools, which name people)
     // What commands show on the website: saved cards; a request's tracker card is drawn from the tracker itself.
     const tstore = new RequestTrackerStore(store);
@@ -513,6 +529,17 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
           const shown = (await i.reply({ ...out.card, allowedMentions: { parse: [] } } as never)) as { id?: string } | undefined;
           if (out.live && shown?.id) cards.setLive(shown.id, { tool: name, args, poll: out.live.poll });
           return;
+        }
+        if (action === "watch") {
+          // Same question, new picks, in place of the old ones.
+          let q: Record<string, unknown> = {};
+          try {
+            q = JSON.parse(Buffer.from(kind ?? "", "base64url").toString("utf8"));
+          } catch {}
+          const shown = ((i.message?.embeds ?? []) as Array<{ title?: string | null }>).map((e) => String(e.title ?? "").replace(/^\S+\s/, "")).filter(Boolean);
+          const out = await run("what_to_watch", { type: q.t, mood: q.m, genre: q.g, max_minutes: q.x, like: q.l, exclude: shown });
+          if (typeof out === "string" || !out.card) return void (await note(forPeople(out as string)));
+          return void (await i.update({ ...out.card, allowedMentions: { parse: [] } } as never));
         }
         if (action === "search") {
           await run("search_again", { ref: `${kind}/${a}`, ...(b !== undefined ? { season: Number(b) } : {}) });

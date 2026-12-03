@@ -40,6 +40,12 @@ export interface PlexMeta {
   index?: number;
   thumb?: string;
   Media?: Array<{ videoResolution?: string }>;
+  summary?: string;
+  duration?: number;
+  audienceRating?: number;
+  rating?: number;
+  contentRating?: string;
+  Genre?: Array<{ tag: string }>;
 }
 
 interface Container<T> {
@@ -118,6 +124,12 @@ export class PlexClient {
   /** Seasons of a show (or episodes of a season). */
   async children(ratingKey: string): Promise<PlexMeta[]> {
     const res = await this.call<Container<{ Metadata?: PlexMeta[] }>>(`/library/metadata/${ratingKey}/children`);
+    return res.MediaContainer.Metadata ?? [];
+  }
+
+  /** What's playing right now (Plex's own view, when Tautulli isn't set up). */
+  async sessions(): Promise<Array<Record<string, any>>> {
+    const res = await this.call<Container<{ Metadata?: Array<Record<string, any>> }>>(`/status/sessions`, { timeoutMs: 10_000 });
     return res.MediaContainer.Metadata ?? [];
   }
 

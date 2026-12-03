@@ -32,6 +32,7 @@ export interface WebAccess {
 /** A website account as Open WebUI last described it (name, role, groups). */
 export interface WebPerson {
   name: string;
+  email?: string;
   role: string;
   groups: string[];
   seenAt: number;
@@ -91,7 +92,7 @@ export class WebLinks {
   remember(owuiId: string, p: Omit<WebPerson, "seenAt">) {
     const all = this.people();
     const was = all[owuiId];
-    const same = was && was.name === p.name && was.role === p.role && was.groups.join(",") === p.groups.join(",");
+    const same = was && was.name === p.name && was.email === p.email && was.role === p.role && was.groups.join(",") === p.groups.join(",");
     if (same && Date.now() - was.seenAt < 600_000) return;
     all[owuiId] = { ...p, seenAt: Date.now() };
     this.store.kvSet(PEOPLE_KV, all);

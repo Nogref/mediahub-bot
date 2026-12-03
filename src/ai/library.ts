@@ -30,6 +30,14 @@ export interface LibItem {
   names: string[];
   /** Plex's poster path (for PlexClient.poster). */
   thumb?: string;
+  /** For "what should I watch?". */
+  genres?: string[];
+  /** Movies: running time; shows: a typical episode (ms). */
+  duration?: number;
+  /** Audience (or critic) rating out of 10. */
+  rating?: number;
+  contentRating?: string;
+  summary?: string;
 }
 
 const NUMBER_WORDS: Record<string, string> = Object.fromEntries(
@@ -143,6 +151,11 @@ export function toItem(m: PlexMeta, kind: "movie" | "show", library: string): Li
     episodes: kind === "show" ? m.leafCount : undefined,
     names,
     thumb: m.thumb,
+    genres: (m.Genre ?? []).map((g) => g.tag).filter(Boolean),
+    duration: m.duration,
+    rating: m.audienceRating ?? m.rating,
+    contentRating: m.contentRating,
+    summary: m.summary ? m.summary.slice(0, 400) : undefined,
   };
 }
 

@@ -92,6 +92,8 @@ export function findCard(query: string, found: FindRow[], alsoOnPlex: FindRow[],
     const name = `${k + 1}. ${short(r.title)}`;
     if (r.status === "plex" && r.plexUrl) row.push(linkBtn(`Watch ${name}`, r.plexUrl, "▶️"));
     else if ((r.status === "none" || r.status === "deleted" || r.status === "partial") && canRequest) row.push(btn(`Request ${name}`, `seerr:${r.kind === "movie" ? "movie" : "tv"}:${r.tmdbId}`, Style.primary));
+    // Someone already asked: their own live tracker for it.
+    else if ((r.status === "requested" || r.status === "pending") && canRequest) row.push(btn(`Notify me: ${name}`, `seerr:${r.kind === "movie" ? "movie" : "tv"}:${r.tmdbId}`, Style.secondary, "🔔"));
     row.push(btn(r.status === "plex" || row.length ? "Details" : `Details: ${name}`, `aiw:status:${r.kind}:${r.tmdbId}`));
     return row;
   });
@@ -146,6 +148,8 @@ export interface TitleBits {
   diagnosis: string[];
   /** Buttons that make sense now. */
   canRequest?: boolean;
+  /** Someone already asked for it: "Notify me too" (their own tracker). */
+  canFollow?: boolean;
   searchSeason?: number | "all";
   plexUrl?: string;
 }
@@ -164,6 +168,7 @@ export function titleCard(b: TitleBits): CardPayload {
   const buttons: Button[] = [];
   if (b.plexUrl && b.onPlex) buttons.push(linkBtn("Watch on Plex", b.plexUrl, "▶️"));
   if (b.canRequest) buttons.push(btn("Request it", `seerr:${b.kind === "movie" ? "movie" : "tv"}:${b.tmdbId}`, Style.primary));
+  else if (b.canFollow) buttons.push(btn("Notify me too", `seerr:${b.kind === "movie" ? "movie" : "tv"}:${b.tmdbId}`, Style.secondary, "🔔"));
   const stuck = b.downloads.find((d) => d.stuck);
   if (stuck) buttons.push(btn("Retry the download", `aiw:retry:${b.kind}:${b.tmdbId}:${stuck.queueId}`, Style.danger, "🔁"));
   if (b.searchSeason !== undefined) buttons.push(btn(b.searchSeason === "all" ? "Search again" : `Search for season ${b.searchSeason}`, `aiw:search:${b.kind}:${b.tmdbId}${b.searchSeason === "all" ? "" : `:${b.searchSeason}`}`, Style.secondary, "🔎"));
@@ -225,4 +230,25 @@ export function listCard(title: string, groups: Array<{ heading?: string; lines:
     .map((g) => `${g.heading ? `**${g.heading}**\n` : ""}${g.lines.join("\n")}`)
     .join("\n\n");
   return { embeds: [{ title, description: truncate(text || empty, 4000), color: text ? color : CardColors.muted }], components: [] };
+}
+
+// ---- what to watch -----------------------------------------------------------------------
+
+export interface WatchRow extends LibRow {
+  summary?: string;
+}
+
+/** Picks with posters and Watch links, and "Something else" (same question, new picks). */
+export function watchCard(heading: string, picks: WatchRow[], again: string, files?: CardPayload["files"]): CardPayload {
+  if (!picks.length) {
+    return { embeds: [{ title: "🍿 Nothing fits that", description: "Nothing on Plex matches all of that. Try fewer conditions.", color: CardColors.muted }], components: [] };
+  }
+  const embeds = picks.map((r) => ({
+    title: truncate(`${r.kind === "movie" ? "🎬" : "📺"} ${r.title}${r.year ? ` (${r.year})` : ""}`, 256),
+    description: [r.line, r.summary ? truncate(r.summary, 220) : ""].filter(Boolean).join("\n"),
+    color: CardColors.none,
+    ...(r.poster ? { thumbnail: { url: r.poster } } : {}),
+  }));
+  const watch = picks.filter((r) => r.plexUrl).map((r) => linkBtn(short(r.title, 30), r.plexUrl!, "▶️"));
+  return { content: heading, embeds, components: rows([watch, [btn("Something else", again, Style.secondary, "🎲")]]), files };
 }

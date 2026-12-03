@@ -61,6 +61,7 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
         title: "🎬 Get something new",
         entries: [
           { cmds: ["/request movie", "/request series", "/request album"], text: "Ask for it, and I'll DM you as it downloads" },
+          { cmds: ["/request collection"], text: "Ask for a whole series of films at once (e.g. all of Harry Potter)" },
           { cmds: ["/requests"], text: "How your requests are going, and what's arrived" },
           { cmds: ["/random movie"], text: "Can't decide? Get a pick from the library" },
         ],
@@ -70,6 +71,7 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
         entries: [
           { cmds: ["/redownload start", "/redownload status"], text: "Swap a broken file for a fresh copy yourself, and check on it" },
           { cmds: ["/missing"], text: "Get episodes missing from a show, or a movie that never downloaded" },
+          { cmds: ["/subtitles"], text: "Subtitles missing, wrong or out of sync? Get them fixed" },
           { cmds: ["/report"], text: "Tell the admins about a problem" },
           { cmds: ["/suggest"], text: "Share an idea for the server. Others can 👍 it" },
         ],
@@ -108,6 +110,7 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
           { cmds: ["/admin plex linked"], display: "`/admin plex …`", covers: ["/admin plex "], text: "Who's linked their Plex account" },
           { cmds: ["/admin suggestions top"], display: "`/admin suggestions …`", covers: ["/admin suggestions "], text: "Most-liked ideas, and review-before-posting" },
           { cmds: ["/admin aurral link"], display: "`/admin aurral link`", text: "Connect an existing music account to a member" },
+          { cmds: ["/admin web linked"], display: "`/admin web …`", covers: ["/admin web "], text: "Who can use the AI on the website: link accounts, or let them in without Discord" },
         ],
       },
     ];

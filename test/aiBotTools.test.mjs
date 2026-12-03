@@ -98,6 +98,7 @@ test("the bot adds its commands to Open WebUI (with the chat ID header) and Open
     "X-Chat-Id": "{{CHAT_ID}}",
     "X-OpenWebUI-User-Id": "{{USER_ID}}",
     "X-OpenWebUI-User-Name": "{{USER_NAME}}",
+    "X-OpenWebUI-User-Email": "{{USER_EMAIL}}",
     "X-OpenWebUI-User-Role": "{{USER_ROLE}}",
     "X-OpenWebUI-User-Groups": "{{USER_GROUPS}}",
   });
@@ -123,7 +124,7 @@ test("/mcp needs the key, answers JSON-RPC, and turns down the newer protocol's 
   assert.equal((await fetch(`${env.cfg.ai.botToolsUrl}/mcp`)).status, 405);
   const list = await (await rpc(env, [{ jsonrpc: "2.0", id: 3, method: "tools/list" }])).json();
   const names = list[0].result.tools.map((t) => t.name);
-  assert.deepEqual(names, ["request_movie", "request_series", "press_button", "suggest_values", "find_title", "library_search", "recently_added", "title_status"]);
+  assert.deepEqual(names, ["request_movie", "request_series", "request_collection", "press_button", "suggest_values", "find_title", "library_search", "what_to_watch", "recently_added", "title_status", "playback_check"]);
   const call = await (await rpc(env, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "requests", arguments: {} } }, { "x-chat-id": "not-ours" })).json();
   assert.equal(call.result.isError, true);
   assert.match(call.result.content[0].text, /only work in a chat it knows/);
@@ -192,14 +193,14 @@ test("members can't run admin commands through the AI, and can only press button
 test("Radarr/Sonarr tools: members get the safe ones, admins all, the stall fixer just these", async () => {
   const env = await setup({ arrApps: true });
   const names = async (conv) => (await env.ai.botTools.list(conv)).map((t) => t.name);
-  const safe = ["find_title", "library_search", "recently_added", "title_status", "downloads", "upcoming", "recent_activity", "search_again", "retry_download"];
+  const safe = ["find_title", "library_search", "what_to_watch", "recently_added", "title_status", "downloads", "upcoming", "recent_activity", "search_again", "retry_download"];
   const adminOnly = ["list_releases", "grab_release", "remove_download", "set_monitored"];
   const member = await names({ ownerId: "u1", where: "dm" });
   for (const n of safe) assert.ok(member.includes(n), n);
   for (const n of adminOnly) assert.ok(!member.includes(n), n);
   const admin = await names({ ownerId: "admin1", where: "dm" });
   for (const n of [...safe, ...adminOnly]) assert.ok(admin.includes(n), n);
-  assert.deepEqual(await names({ ownerId: "u1", where: "fix" }), [...safe, ...adminOnly]);
+  assert.deepEqual(await names({ ownerId: "u1", where: "fix" }), [...safe, ...adminOnly, "playback_check"]);
   const denied = await env.ai.botTools.call({ id: "x", ownerId: "u1", ownerName: "u1", where: "dm" }, "list_releases", { ref: "movie/949" });
   assert.equal(denied.isError, true);
   assert.match(denied.content[0].text, /list_releases is for admins/);
@@ -230,7 +231,7 @@ const callTool = async (env, headers, name, args = {}) => (await (await rpc(env,
 test("website: an account nobody linked can look things up, nothing more", async () => {
   const env = await setup({ arrApps: true });
   const names = await toolNames(env, web(env, "w1"));
-  assert.deepEqual(names, ["find_title", "library_search", "recently_added", "title_status", "downloads", "upcoming", "recent_activity"]);
+  assert.deepEqual(names, ["find_title", "library_search", "what_to_watch", "recently_added", "title_status", "downloads", "upcoming", "recent_activity", "playback_check"]);
   for (const [name, args] of [["request_movie", { query: "heat" }], ["search_again", { ref: "movie/949" }], ["list_releases", { ref: "movie/949" }]]) {
     const r = await callTool(env, web(env, "w1"), name, args);
     assert.equal(r.isError, true, name);
@@ -537,4 +538,71 @@ test("no Discord: pending accounts get nothing more, groups narrow it, Open WebU
 
   await access(env, "linked");
   assert.ok(!(await toolNames(env, person("w3", "user", "Plex Friends"))).includes("request_movie"), "switched off again");
+});
+
+// ---- notify me, what to watch, collections ---------------------------------------------------
+
+test("notify me: an already-requested title offers its own tracker, and tapping it follows the request", async () => {
+  const env = await setup();
+  await linked(env, "w1", "u1");
+  const me = web(env, "w1");
+  const found = cardOf(await callTool(env, me, "find_title", { query: "matrix" })).card;
+  const notify = found.rows.flatMap((r) => r.buttons).find((b) => b.id === "seerr:movie:605");
+  assert.equal(notify.label, "Notify me: 3. The Matrix Revolutions");
+  assert.deepEqual(notify.emoji, { text: "🔔" });
+  const tapped = await read(env, me, `mediahub://press/${found.id}?button=${encodeURIComponent("seerr:movie:605")}&n=notify-tap-01`);
+  assert.equal(tapped.error, undefined, tapped.error);
+  const live = await until(async () => {
+    const r = await read(env, me, `mediahub://card/${found.id}`);
+    return r.card?.tracker ? r : undefined;
+  });
+  assert.match(live.card.content, /Someone else asked for it first/);
+  // The /request card labels it the same way.
+  const req = cardOf(await callTool(env, me, "request_movie", { query: "matrix" })).card;
+  assert.equal(req.rows[0].buttons[2].label, "Notify me: 3. The Matrix Revolutions");
+});
+
+test("what to watch: picks from Plex with Watch links, and Something else", async () => {
+  const env = await setup();
+  await linked(env, "w1", "u1");
+  const me = web(env, "w1");
+  const out = await callTool(env, me, "what_to_watch", { mood: "something dark, crime" });
+  assert.match(out.content[0].text, /Picks from Plex \(something dark, crime\):\n1\. Heat \(1995\) · movie · ref movie\/949 · ⭐ 8\.3 · 2h 50m · Crime · R/);
+  const card = cardOf(out).card;
+  assert.match(card.content, /Something to watch/);
+  assert.equal(card.embeds[0].title, "🎬 Heat (1995)");
+  const again = card.rows.flatMap((r) => r.buttons).find((b) => b.id?.startsWith("aiw:watch:"));
+  assert.equal(again.label, "Something else");
+  // Something else: new picks in place of the old ones (only Heat fits, so: nothing else).
+  const next = await read(env, me, `mediahub://press/${cardOf(out).card.id}?button=${encodeURIComponent(again.id)}&n=watch-again-1`);
+  assert.equal(next.error, undefined, next.error);
+  assert.equal(next.card.embeds[0].title, "🍿 Nothing fits that");
+  // Something with Game of Thrones' genres, for shows.
+  const show = await callTool(env, me, "what_to_watch", { mood: "epic fantasy", type: "show" });
+  assert.match(show.content[0].text, /Game of Thrones \(2011\) · show/);
+});
+
+test("collections: the card, then one tap requests what's missing, each with its own live tracker card", async () => {
+  const env = await setup();
+  await linked(env, "w1", "u1");
+  const me = web(env, "w1");
+  const out = await callTool(env, me, "request_collection", { query: "matrix" });
+  const card = cardOf(out).card;
+  assert.equal(card.embeds[0].title, "📚 The Matrix Collection");
+  assert.match(card.embeds[0].description, /➕ The Matrix \(1999\)\n✅ The Matrix Reloaded \(2003\)\n⏳ The Matrix Revolutions \(2003\) · requested/);
+  assert.equal(card.embeds[0].footer.text, "1 of 3 on Plex");
+  const button = card.rows[0].buttons[0];
+  assert.equal(button.label, "Request the 2 not on Plex");
+  const before = up.calls.length;
+  const tapped = await read(env, me, `mediahub://press/${card.id}?button=${encodeURIComponent(button.id)}&n=collection-tap-1`);
+  assert.equal(tapped.error, undefined, tapped.error);
+  const posted = up.calls.slice(before).filter((c) => c.path === "/seerr/api/v1/request" && c.method === "POST").map((c) => c.body.mediaId);
+  assert.deepEqual(posted, [603, 605]);
+  assert.match(tapped.card.content, /Requested The Matrix Collection\. Each one has a live tracker below\./);
+  const done = await until(async () => {
+    const r = await read(env, me, `mediahub://card/${card.id}`);
+    return r.card?.children?.length === 2 && r.card.children.every((k) => k.tracker) ? r : undefined;
+  });
+  assert.deepEqual(done.card.children.map((k) => k.embeds[0].title.replace(/^\S+\s/, "")), ["The Matrix (1999)", "The Matrix Revolutions (2003)"]);
+  assert.match(done.card.embeds[1].description, /📨 The Matrix \(1999\)\n📨 The Matrix Revolutions \(2003\) \(someone already asked: you'll get updates too\)/);
 });

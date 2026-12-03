@@ -15,7 +15,8 @@ import { ApiError } from "../core/http.js";
 import type { ArrApi } from "../redownload/arr.js";
 import { MediaStatus, posterUrl, type SeerrClient } from "../services/seerr.js";
 import { describeItem, type LibItem, type LibraryIndex } from "./library.js";
-import { downloadsCard, findCard, libraryCard, listCard, titleCard, CardColors, ts, type CardPayload, type DownloadRow, type FindRow, type LibRow, type TitleBits } from "./lookupCards.js";
+import { downloadsCard, findCard, libraryCard, listCard, titleCard, watchCard, CardColors, ts, type CardPayload, type DownloadRow, type FindRow, type LibRow, type TitleBits, type WatchRow } from "./lookupCards.js";
+import { describeQuery, labelOf, pickToWatch, runtime, type WatchQuery } from "./watch.js";
 
 type Json = Record<string, any>;
 
@@ -361,6 +362,7 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
       downloads: [],
       diagnosis: [],
       canRequest: Boolean(seerr) && !have && !reqs.length,
+      canFollow: Boolean(seerr) && !have && reqs.length > 0,
       plexUrl: ctx.web ? await plexLink(t.plex) : undefined,
     };
   }
@@ -724,6 +726,55 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
       },
     },
     {
+      name: "what_to_watch",
+      card: true,
+      description:
+        "Suggests something to watch from what's on Plex. Use it for \"what should I watch?\", \"something funny\", \"a short movie\", \"a show like Severance\". Give the mood or genre in their words, a time limit, movie or show, or a title they liked.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          mood: { type: "string", description: 'In their words, e.g. "funny", "scary", "something light", "mind-bending", "for the kids".' },
+          genre: { type: "string", description: "Genres, e.g. comedy, sci-fi." },
+          type: { type: "string", enum: ["movie", "show", "any"] },
+          max_minutes: { type: "integer", minimum: 10, description: "Longest running time (for shows: an episode)." },
+          like: { type: "string", description: "A title they liked; picks share its genres." },
+          exclude: { type: "array", items: { type: "string" }, description: 'Already suggested ("Title (Year)"), for more picks.' },
+        },
+      },
+      async run(a, ctx) {
+        if (!library) throw new ToolError("Plex isn't connected to the bot, so I can't see the library.");
+        const items = await library.all();
+        const q: WatchQuery = {
+          kind: a.type === "movie" || a.type === "show" ? a.type : undefined,
+          mood: a.mood ? String(a.mood).slice(0, 60) : undefined,
+          genre: a.genre ? String(a.genre).slice(0, 60) : undefined,
+          maxMinutes: Number(a.max_minutes) || undefined,
+          exclude: Array.isArray(a.exclude) ? a.exclude.map(String) : undefined,
+        };
+        if (a.like) {
+          const m = (await library.search(String(a.like))).matches[0];
+          if (m && m.score >= 0.75) q.like = m.item;
+        }
+        const picks = pickToWatch(items, q);
+        const what = describeQuery(q);
+        const line = (i: (typeof picks)[number]["item"]) =>
+          [i.rating ? `⭐ ${i.rating.toFixed(1)}` : "", runtime(i.duration), (i.genres ?? []).slice(0, 3).join(", "), i.contentRating ?? ""].filter(Boolean).join(" · ");
+        const text = picks.length
+          ? `Picks from Plex${what ? ` (${what})` : ""}${a.like && !q.like ? ` (I couldn't find "${a.like}" on Plex, so these aren't based on it)` : ""}:\n${picks
+              .map((p, k) => `${k + 1}. ${labelOf(p.item)} · ${p.item.kind}${p.item.tmdbId ? ` · ref ${p.item.kind}/${p.item.tmdbId}` : ""} · ${line(p.item)}${p.item.summary ? ` · ${p.item.summary.slice(0, 140)}` : ""}`)
+              .join("\n")}\nFor more: what_to_watch again with exclude set to these.`
+          : `Nothing on Plex fits all of that${what ? ` (${what})` : ""}. Try fewer conditions.`;
+        if (!ctx.web) return text;
+        const { files, poster } = await plexPosters(picks.map((p) => p.item));
+        const rowsOut: WatchRow[] = await Promise.all(
+          picks.map(async (p) => ({ kind: p.item.kind, title: p.item.title, year: p.item.year, tmdbId: p.item.tmdbId, line: line(p.item), summary: p.item.summary, poster: poster.get(p.item), plexUrl: await plexLink(p.item) })),
+        );
+        // "Something else": the same question again (the shown picks are left out when it's tapped).
+        const again = `aiw:watch:${Buffer.from(JSON.stringify({ t: q.kind, m: q.mood?.slice(0, 20), g: q.genre?.slice(0, 20), x: q.maxMinutes, l: q.like ? labelOf(q.like).slice(0, 24) : undefined })).toString("base64url")}`.slice(0, 100);
+        return { text, card: watchCard(`🍿 **Something to watch**${what ? ` · ${what}` : ""}`, rowsOut, again, files) };
+      },
+    },
+    {
       name: "recently_added",
       card: true,
       description: "The newest movies and shows on Plex, newest first.",
@@ -1073,7 +1124,7 @@ export function arrTools(d: ArrToolDeps): ExtraTool[] {
   return tools.filter((x) => {
     // Only offer what the connected apps can do.
     if (["downloads", "upcoming", "recent_activity", "search_again", "retry_download", "list_releases", "grab_release", "remove_download", "set_monitored"].includes(x.name)) return Boolean(radarr || sonarr);
-    if (x.name === "library_search" || x.name === "recently_added") return Boolean(library);
+    if (x.name === "library_search" || x.name === "recently_added" || x.name === "what_to_watch") return Boolean(library);
     if (x.name === "find_title") return Boolean(seerr || radarr || sonarr || library);
     return Boolean(seerr || radarr || sonarr);
   });

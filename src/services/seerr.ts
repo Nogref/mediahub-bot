@@ -61,6 +61,17 @@ export interface SeerrMediaDetails {
   overview?: string;
   externalIds?: { tvdbId?: number };
   mediaInfo?: SeerrMediaInfo;
+  /** Movies that are part of a series of films. */
+  collection?: { id: number; name?: string; posterPath?: string };
+}
+
+/** A series of films (TMDB collection), with each movie's status. */
+export interface SeerrCollection {
+  id: number;
+  name: string;
+  overview?: string;
+  posterPath?: string;
+  parts: SeerrSearchResult[];
 }
 
 export interface SeerrRequest {
@@ -122,6 +133,11 @@ export class SeerrClient {
 
   details(type: SeerrMediaType, tmdbId: number): Promise<SeerrMediaDetails> {
     return this.call<SeerrMediaDetails>(`/${type}/${tmdbId}`);
+  }
+
+  async collection(id: number): Promise<SeerrCollection> {
+    const c = await this.call<SeerrCollection>(`/collection/${id}`);
+    return { ...c, parts: c.parts ?? [] };
   }
 
   getRequest(id: number): Promise<SeerrRequest> {

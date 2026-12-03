@@ -62,7 +62,20 @@ export async function startMock() {
         });
       }
       if (id === 605) return send(200, { id, title: "The Matrix Revolutions", releaseDate: "2003-11-05", mediaInfo: { status: 3, requests: [{ id: 90 }] } });
-      return send(200, { id, title: "The Matrix", releaseDate: "1999-03-31", posterPath: "/m.jpg", externalIds: { tvdbId: 121361 } });
+      return send(200, { id, title: "The Matrix", releaseDate: "1999-03-31", posterPath: "/m.jpg", externalIds: { tvdbId: 121361 }, ...(mm[1] === "movie" && id === 603 ? { collection: { id: 2344, name: "The Matrix Collection" } } : {}) });
+    }
+    if (p === "/seerr/api/v1/collection/2344") {
+      return send(200, {
+        id: 2344,
+        name: "The Matrix Collection",
+        overview: "The Matrix films.",
+        posterPath: "/mc.jpg",
+        parts: [
+          { id: 604, mediaType: "movie", title: "The Matrix Reloaded", releaseDate: "2003-05-15", mediaInfo: { status: 5 } },
+          { id: 603, mediaType: "movie", title: "The Matrix", releaseDate: "1999-03-31" },
+          { id: 605, mediaType: "movie", title: "The Matrix Revolutions", releaseDate: "2003-11-05", mediaInfo: { status: 3 } },
+        ],
+      });
     }
     if (p === "/seerr/api/v1/request" && m === "POST") {
       if (parsed.mediaId === 605) return send(409, { message: "Request for this media already exists." });
@@ -151,11 +164,11 @@ export async function startMock() {
     if (p === "/plex/library/sections") return send(200, { MediaContainer: { Directory: [{ key: "1", title: "Movies", type: "movie" }, { key: "2", title: "TV", type: "show" }] } });
     if (p === "/plex/library/sections/1/all") {
       if (url.searchParams.get("X-Plex-Container-Size") === "0") return send(200, { MediaContainer: { size: 0, totalSize: 3 } });
-      return send(200, { MediaContainer: { Metadata: [{ ratingKey: "42", type: "movie", title: "Heat", year: 1995, summary: "Cops and robbers.", thumb: "/library/metadata/42/thumb/1", duration: 10200000, Genre: [{ tag: "Crime" }], Guid: [{ id: "imdb://tt0113277" }, { id: "tmdb://949" }], addedAt: 1764000000, Media: [{ videoResolution: "1080" }] }] } });
+      return send(200, { MediaContainer: { Metadata: [{ ratingKey: "42", type: "movie", title: "Heat", year: 1995, summary: "Cops and robbers.", thumb: "/library/metadata/42/thumb/1", duration: 10200000, Genre: [{ tag: "Crime" }], Guid: [{ id: "imdb://tt0113277" }, { id: "tmdb://949" }], addedAt: 1764000000, Media: [{ videoResolution: "1080" }], audienceRating: 8.3, contentRating: "R" }] } });
     }
     if (p === "/plex/library/sections/2/all") {
       if (url.searchParams.get("X-Plex-Container-Size") === "0") return send(200, { MediaContainer: { size: 0, totalSize: url.searchParams.get("type") === "4" ? 120 : 7 } });
-      return send(200, { MediaContainer: { Metadata: [{ ratingKey: "77", type: "show", title: "Game of Thrones", year: 2011, Guid: [{ id: "tvdb://121361" }, { id: "tmdb://1399" }], childCount: 2, leafCount: 20, addedAt: 1760000000 }] } });
+      return send(200, { MediaContainer: { Metadata: [{ ratingKey: "77", type: "show", title: "Game of Thrones", year: 2011, Guid: [{ id: "tvdb://121361" }, { id: "tmdb://1399" }], childCount: 2, leafCount: 20, addedAt: 1760000000, Genre: [{ tag: "Drama" }, { tag: "Sci-Fi & Fantasy" }], duration: 3600000, audienceRating: 9.1, contentRating: "TV-MA", summary: "Noble families fight for the Iron Throne." }] } });
     }
     if (p === "/plex/library/metadata/77/children") return send(200, { MediaContainer: { Metadata: [{ ratingKey: "78", type: "season", index: 1, leafCount: 10 }, { ratingKey: "79", type: "season", index: 2, leafCount: 10 }] } });
     if (p === "/plex/hubs/search") return send(200, { MediaContainer: { Hub: [] } });

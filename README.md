@@ -13,13 +13,16 @@ Two rules shape the design:
 |---|---|---|
 | `/request movie <query>` | everyone | Search Seerr, pick a result, and it's requested and auto-approved (Radarr takes over) |
 | `/request series <query>` | everyone | Same for TV (all seasons; Sonarr takes over) |
+| `/request collection <query>` | everyone | A whole series of films (e.g. all of Harry Potter): shows which are on Plex, requested or missing, and one button requests the rest, each with its own live tracker |
 | `/request album <query>` | everyone | Search Lidarr, then add the artist if needed, monitor the album and start a search. Falls back to Aurral |
 | `/requests` | everyone | Your requests: the live tracker for each one on its way, and what landed recently |
+| 🔔 **Notify me** | everyone | On any `/request` or search card, a title someone else already asked for has a **Notify me** button instead: it doesn't ask twice, it gives you your own live tracker for it |
 | `/ask <question>` | everyone | Ask the [AI helper](#ai-helper-open-webui) in plain words (only you see the answer). Members can also DM the bot, or @mention it in a channel for a private thread. Only when the AI helper is set up |
 | `/report <title> <problem> <details>` | everyone | Files a Seerr issue (video, audio, subtitles…) and DMs you when it's marked fixed |
 | `/aurral [username]` | everyone | Your own Aurral music account: creates it and DMs you the login (works in Subsonic apps too), or shows your login if you have one |
 | `/redownload start <title> <problem> [details] [season] [episode]` | everyone | Replace a broken movie, episode, whole season or album with a fresh copy. Shows the replacement first; you can pick a different copy |
 | `/missing [title] [season]` | everyone | Episodes that aired but aren't on Plex, or a movie that never downloaded: pick it, and the bot finds and downloads it with a live tracker. On its own, shows your searches |
+| `/subtitles <title> <problem> [season] [episode] [language]` | everyone | Through Bazarr: **missing** finds and downloads them, **wrong or bad** throws that file away (never used again) and gets another, **out of sync** re-times them to the sound. Needs `BAZARR_URL` |
 | `/redownload status` | everyone | Your live redownload tracker(s), with Refresh/Cancel buttons, and how many you have left |
 | `/suggest` | everyone | Share an idea in a short form. The bot posts it in the suggestions channel (after a family-friendly check) for others to 👍, and DMs you when an admin responds |
 | `/plex` | everyone | Link your Plex account with one sign-in, or see/unlink the one you linked (your Plex sign-in isn't kept) |
@@ -210,6 +213,10 @@ Settings → Connect → **+ → Webhook**: URL `http://mediahub-bot:8787/webhoo
 
 Imports make the requester's tracker check straight away (and are announced, if announcements are on). If you already use the Seerr or Tautulli webhooks you can skip these, unless you want faster tracker updates or the health alerts.
 
+### Bazarr (optional): `/subtitles`
+
+`BAZARR_URL` and `BAZARR_API_KEY` (Bazarr → Settings → General → Security), plus `BAZARR_LANGUAGE` for the language to get when nobody says which (default `en`). Bazarr has to use the same Radarr and Sonarr as the bot. Subtitles from the subtitle sites go through Bazarr's own providers and blacklist, so "wrong or bad" never brings the same file back. Members can ask for the same fix on the same title once every 2 minutes (the sites limit how often they can be asked); admins any time.
+
 ### Lidarr
 
 Settings → Connect → **+ → Webhook**: URL `http://mediahub-bot:8787/webhook/lidarr?secret=…`, Method **POST**. Turn on:
@@ -279,6 +286,8 @@ A conversation is forgotten after `AI_IDLE_MINUTES` (30) of quiet, and its threa
 | `find_title` | everyone | Finds titles by name; each gets a **ref** like `movie/438631` or `show/1399` that every other tool takes, and a status: **✅ on Plex** (checked against Plex's own library), requested, or not requested. Titles on Plex that the search didn't list are added too |
 | `library_search` | everyone | Searches what's on Plex right now, forgivingly (see below), with library, quality, seasons/episodes and when it was added |
 | `recently_added` | everyone | The newest movies and shows on Plex |
+| `what_to_watch` | everyone | "What should I watch?": picks from Plex by mood ("something funny", "scary", "for the kids"), genre, length, movie or show, or "like Interstellar", best rated first with some variety. Cards have posters, Watch links and **Something else** |
+| `playback_check` | everyone | "Why is it buffering?": looks at their stream while it plays (from Tautulli, or Plex itself) and explains it: converted or not and why (the app's quality setting, a device that can't play HEVC, HDR, subtitles drawn into the picture), Plex Relay, whether the server keeps up, and what to try, plus what needs an admin. Members only ever see their own stream (found by their linked Plex account, website email or name, or the title they're watching); admins can see everyone's |
 | `title_status` | everyone | Everything about one title: on Plex (season by season for shows), who requested it, Radarr/Sonarr state (monitored, release dates, files, per-season counts), the download queue with stuck downloads flagged, recent history, a **diagnosis** in plain words, and **Next:** lines with the exact calls to make |
 | `downloads` · `upcoming` · `recent_activity` | everyone | The queue (progress, stuck ones), what's airing or coming out, and recent grabs/imports/failures |
 | `search_again` | everyone | Search now for a movie, a show's missing episodes, a season or one episode (members: once per title every 15 minutes) |

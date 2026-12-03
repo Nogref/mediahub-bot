@@ -254,6 +254,7 @@ export async function startArrMock() {
     if (r === "/series") return send(200, qp.tvdbId ? s.series.filter((x) => x.tvdbId === Number(qp.tvdbId)) : s.series);
     if (r.startsWith("/series/")) return send(200, s.series.find((x) => x.id === Number(r.split("/")[2])));
     if (r === "/episode") return send(200, s.episodes.filter((e) => e.seriesId === Number(qp.seriesId) && (qp.seasonNumber === undefined || e.seasonNumber === Number(qp.seasonNumber))));
+    if (/^\/episode\/\d+$/.test(r)) return send(200, s.episodes.find((e) => e.id === Number(r.split("/")[2])));
     if (r === "/episodefile") return send(200, s.episodeFiles.filter((f) => f.seriesId === Number(qp.seriesId)));
     if (r === "/episodefile/bulk" && m === "DELETE") {
       const ids = new Set(parsed.episodeFileIds);
