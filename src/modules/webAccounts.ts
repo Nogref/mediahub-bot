@@ -67,7 +67,7 @@ export function webAccountCommands(d: { owui: OpenWebUIClient; links: WebLinks }
         log.info(`ai: ${i.user.id} linked website account ${account.name} (${account.id}) to ${user.id}${before && before.discordId !== user.id ? ` (was ${before.discordId})` : ""}`);
         const moved = before && before.discordId !== user.id ? `\nIt was linked to <@${before.discordId}> before.` : "";
         await i.editReply({
-          content: `🔗 Linked the website account **${label(account)}** to <@${user.id}>. Chatting on the website, they now get the same tools and powers as in Discord, and their request trackers come to their Discord DMs.${moved}`,
+          content: `🔗 Linked the website account **${label(account)}** to <@${user.id}>. Chatting on the website, they now get the same tools and powers as in Discord. What the bot shows appears as cards in the chat, and their requests get a live tracker card right there.${moved}`,
           allowedMentions: { parse: [] },
         });
       },

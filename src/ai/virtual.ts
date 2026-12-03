@@ -52,7 +52,12 @@ export interface VirtualDeps {
   post: Poster;
   /** Called whenever something is shown or changed, with the latest version. */
   shown: (s: Shown) => void;
+  /** A chat on the Open WebUI website: what's shown are cards there, and one can become a request's live tracker. */
+  web?: { bindTracker(cardId: string, requestId: number, header?: string): void };
 }
+
+/** Where a request's live tracker should live (see RequestEngine.track). */
+export type TrackerHome = { channelId: string; messageId: string } | { web: (header?: string) => void };
 
 /** Fields every stand-in interaction has. */
 class VirtualBase {
@@ -161,8 +166,15 @@ class VirtualBase {
   /**
    * When the conversation is the person's DM, the message this command is showing is
    * already in their DMs: request trackers keep that card updated instead of sending a copy.
+   * On the website, the card in the chat becomes the tracker.
    */
-  trackerHome(): { channelId: string; messageId: string } | undefined {
+  trackerHome(requestId?: number): TrackerHome | undefined {
+    if (this.d.web) {
+      const web = this.d.web;
+      const cardId = this.original?.handle.id;
+      if (!cardId || requestId === undefined) return undefined;
+      return { web: (header) => web.bindTracker(cardId, requestId, header) };
+    }
     const ch = this.d.channel;
     if (!ch || ch.type !== ChannelType.DM || !this.original) return undefined;
     return { channelId: ch.id, messageId: this.original.handle.id };

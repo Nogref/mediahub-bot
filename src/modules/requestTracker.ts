@@ -53,6 +53,19 @@ export const requestTracker: ModuleFactory = (ctx) => {
   });
   const timers: NodeJS.Timeout[] = [];
 
+  // A tracker card open on the website: check it more often than the usual schedule, while it's moving.
+  const watched = new Map<number, number>();
+  ctx.hooks ??= {};
+  ctx.hooks.refreshTracker = (id) => {
+    const t = tstore.get(id);
+    if (!t || RQ_FINAL.includes(t.state) || t.state === "not_out") return;
+    const every = t.state === "downloading" ? 15_000 : 60_000;
+    const last = Math.max(watched.get(id) ?? 0, t.updatedAt ?? 0);
+    if (Date.now() - last < every) return;
+    watched.set(id, Date.now());
+    void engine.tick(id).catch(() => undefined);
+  };
+
   // The AI helper made a Seerr request for someone: same tracker as /request.
   bus.on("ai-request-made", (e: { request: SeerrRequest; discordUserId: string }) => {
     void trackAiRequest(e.request, e.discordUserId).catch((err) => log.warn(`requests: couldn't start a tracker for the AI's request #${e.request.id}: ${(err as Error).message}`));

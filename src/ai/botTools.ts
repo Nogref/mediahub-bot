@@ -16,7 +16,7 @@
  * linked to a Discord member (/admin web link) gets that member's tools and
  * powers; any other account gets the look-up tools only.
  */
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Router } from "express";
 import type { Client, Guild, GuildMember, TextBasedChannel, User } from "discord.js";
 import type { Access } from "../core/access.js";
@@ -27,6 +27,11 @@ import type { AiHelper, Conversation } from "./helper.js";
 import { VirtualAutocomplete, VirtualCommand, VirtualComponent, describeShown, type Poster, type Shown, type VirtualDeps } from "./virtual.js";
 import { toolFailure, type ExtraTool } from "./arrTools.js";
 import type { WebLinks } from "./webLinks.js";
+import { hasControl, type StoredCard, type WebCards } from "./webCards.js";
+import { CARD_APP_MIME, CARD_CSP, CARD_URI, cardAppHtml } from "./cardApp.js";
+
+/** Where a tool result lists the cards it showed, for the card app. */
+export const CARDS_META = "mediahub/cards";
 
 const BLOCKED = /^(ask|suggest|setup)( |$)/;
 const KEY_KV = "ai.botToolsKey";
@@ -37,11 +42,13 @@ interface ToolDef {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
 }
 
 interface CallResult {
   content: Array<{ type: "text"; text: string }>;
   isError?: boolean;
+  _meta?: Record<string, unknown>;
 }
 
 export const toolName = (key: string) => key.replace(/[ -]+/g, "_");
@@ -104,6 +111,8 @@ export interface Caller {
   ownerId: string;
   ownerName: string;
   channelId?: string;
+  /** Website chats: the Open WebUI account. */
+  owuiId?: string;
 }
 
 const isWeb = (c: Caller) => c.where === "web";
@@ -121,6 +130,10 @@ export interface BotToolsDeps {
   extra?: ExtraTool[];
   /** Website accounts linked to Discord members. */
   links?: WebLinks;
+  /** What commands showed on the website. */
+  cards?: WebCards;
+  /** Someone is looking at a request's tracker card: check it soon. */
+  refreshTracker?: (requestId: number) => void;
 }
 
 export class BotTools {
@@ -151,7 +164,7 @@ export class BotTools {
   /** A website user, from Open WebUI's user ID (and the chat they're in). */
   webCaller(owuiUserId: string, chatId: string): Caller {
     const link = this.d.links?.get(owuiUserId);
-    return { id: `web:${chatId || owuiUserId}`, where: "web", ownerId: link?.discordId ?? "", ownerName: link?.owuiName ?? `website user ${owuiUserId.slice(0, 8)}` };
+    return { id: `web:${chatId || owuiUserId}`, where: "web", ownerId: link?.discordId ?? "", ownerName: link?.owuiName ?? `website user ${owuiUserId.slice(0, 8)}`, owuiId: owuiUserId };
   }
 
   async list(conv?: Caller): Promise<ToolDef[]> {
@@ -162,12 +175,17 @@ export class BotTools {
     if (conv && isWeb(conv) && !member) return this.extras(false, true);
     const registry = this.d.registry();
     if (!registry) return [];
+    const web = Boolean(conv && isWeb(conv));
     const tools: ToolDef[] = registry.specs
       .filter((s) => !BLOCKED.test(s.key) && this.allowed(member, s))
       .map((s) => ({
         name: toolName(s.key),
-        description: `Runs the bot's /${s.key} command for the person you're talking with (${s.description}). They see the bot's usual reply in Discord, with its buttons. Returns what they were shown.`,
+        description: web
+          ? `Runs the bot's /${s.key} command for the person you're talking with (${s.description}). They see its reply as a card in the chat, with working buttons, kept up to date live. Returns what the card shows.`
+          : `Runs the bot's /${s.key} command for the person you're talking with (${s.description}). They see the bot's usual reply in Discord, with its buttons. Returns what they were shown.`,
         inputSchema: schemaFor(s),
+        // On the website, Open WebUI draws the result with the card app.
+        ...(web && this.d.cards ? { _meta: { ui: { resourceUri: CARD_URI } } } : {}),
       }));
     tools.push(
       {
@@ -218,7 +236,7 @@ export class BotTools {
     const fail = (text: string): CallResult => ({ content: [{ type: "text", text }], isError: true });
     if (!conv) return fail("The bot's tools only work in a chat it knows: a Discord conversation, or a chat on the website.");
     const web = isWeb(conv);
-    const who = conv.where === "fix" ? "stall fixer" : `${conv.ownerName}${web && conv.ownerId ? " (website)" : ""}`;
+    const who = this.who(conv);
     const extra = this.d.extra?.find((t) => t.name === name);
     if (extra) {
       const member = conv.ownerId ? await this.member(conv.ownerId) : null;
@@ -235,58 +253,35 @@ export class BotTools {
     }
     if (conv.where === "fix") return fail("The stall fixer can only use the look-up and fix tools.");
     const registry = this.d.registry();
-    const guild = this.d.guild();
-    const post = web ? this.webPoster(conv.id) : this.d.helper.outletFor(conv.id)?.post;
-    if (!registry || !guild || !post) return fail("The bot isn't ready to show anything right now.");
     const member = conv.ownerId ? await this.member(conv.ownerId) : null;
     if (!member) return fail(web ? NOT_LINKED : "They aren't a member of the Discord server.");
-
-    const shownNow = new Map<string, Shown>();
-    const buttons = this.shown.get(conv.id) ?? new Map<string, Shown>();
-    this.shown.set(conv.id, buttons);
-    const channel = conv.channelId ? ((await this.d.client.channels.fetch(conv.channelId).catch(() => null)) as TextBasedChannel | null) : null;
-    const deps: VirtualDeps = {
-      client: this.d.client,
-      guild,
-      member,
-      user: member.user,
-      channel,
-      post,
-      shown: (s) => {
-        shownNow.set(s.handle.id, s);
-        for (const row of s.components) for (const c of row.components ?? []) if (c.custom_id) buttons.set(String(c.custom_id), s);
-      },
-    };
-    const report = async (neededForm: boolean, what: string) => {
-      await sleep(SETTLE_MS); // trackers and the like finish their first edit a moment later
-      if (neededForm) return fail(`${what} opens a form, which only they can fill in. Ask them to type it themselves.`);
-      const text = describeShown([...shownNow.values()]);
-      const where = web ? "The bot's reply (summarize it for them; you can press its buttons with press_button)" : "Shown to them in Discord";
-      return { content: [{ type: "text" as const, text: text ? `${where}:\n${text}` : `${what} finished without showing anything.` }] };
-    };
 
     try {
       if (name === "press_button") {
         const id = String(args.button ?? "");
-        const target = buttons.get(id);
+        const target = this.shown.get(conv.id)?.get(id) ?? (web ? this.cardTarget(this.d.cards?.findButton(conv.id, id)) : undefined);
         if (!target) return fail("That button isn't on anything shown in this conversation. Use a button id from an earlier result.");
         const choice = args.choice === undefined ? undefined : [String(args.choice)];
-        const vi = new VirtualComponent(deps, id, target, choice);
         log.info(`ai: ${who} (via AI) pressed ${id}`);
-        await registry.handle(vi as never);
-        return report(vi.neededForm, "That button");
+        // On the website, whatever pressing it shows goes under that card.
+        const run = await this.press(conv, member, target, id, choice);
+        if (run.error) return fail(run.error);
+        const text = describeShown(run.shown);
+        return { content: [{ type: "text", text: web ? `Pressed. The card in the chat updates by itself (don't repeat it). It now shows:\n${text}` : text ? `Shown to them in Discord:\n${text}` : "Pressed." }] };
       }
+      const run = this.session(conv, member);
+      if (!run) return fail("The bot isn't ready to show anything right now.");
       if (name === "suggest_values") {
         const spec = this.spec(String(args.command ?? ""));
         if (!spec || BLOCKED.test(spec.key)) return fail(`There's no command "${String(args.command)}".`);
         const option = String(args.option ?? "");
         const values = { ...((args.others as Record<string, unknown>) ?? {}), [option]: String(args.text ?? "") };
-        const vi = new VirtualAutocomplete(deps, spec.key, values, option);
-        await registry.handle(vi as never);
+        const vi = new VirtualAutocomplete(await run.deps(), spec.key, values, option);
+        await registry!.handle(vi as never);
         if (!vi.choices.length) return { content: [{ type: "text", text: "No suggestions for that." }] };
         return { content: [{ type: "text", text: vi.choices.map((c) => `${c.name} → ${c.value}`).join("\n") }] };
       }
-      const spec = this.d.registry()?.specs.find((s) => toolName(s.key) === name);
+      const spec = registry?.specs.find((s) => toolName(s.key) === name);
       if (!spec || BLOCKED.test(spec.key)) return fail(`There's no bot command called ${name}.`);
       if (!this.allowed(member, spec)) return fail(`They can't use /${spec.key} (it's for ${spec.gate === "admin" ? "admins" : "inviters"}).`);
       const users = new Map<string, User>();
@@ -297,42 +292,106 @@ export class BotTools {
         const u = await this.d.client.users.fetch(id).catch(() => null);
         if (u) users.set(String(raw), u);
       }
-      const vi = new VirtualCommand(deps, spec.key, args, users);
+      const vi = new VirtualCommand(await run.deps(), spec.key, args, users);
       log.info(`ai: ${who} (via AI) ran /${spec.key}${Object.keys(args).length ? ` ${JSON.stringify(args).slice(0, 200)}` : ""}`);
-      await registry.handle(vi as never);
-      return report(vi.neededForm, `/${spec.key}`);
+      await registry!.handle(vi as never);
+      await sleep(SETTLE_MS); // trackers and the like finish their first edit a moment later
+      if (vi.neededForm) return fail(`/${spec.key} opens a form, which only they can fill in. Ask them to type it themselves.`);
+      const shown = run.shown();
+      const text = describeShown(shown);
+      if (!web) return { content: [{ type: "text", text: text ? `Shown to them in Discord:\n${text}` : `/${spec.key} finished without showing anything.` }] };
+      // The card app draws these in the chat (see cardApp.ts), from the IDs in _meta.
+      const ids = shown.map((x) => x.handle.id).filter((x) => x.startsWith("c_"));
+      const cards = ids.map((x) => this.d.cards?.get(x)).filter((x): x is StoredCard => Boolean(x)).map((c) => this.d.cards!.read(c));
+      return {
+        content: [
+          {
+            type: "text",
+            text: text
+              ? `Shown to them as a card in the chat, with working buttons (it updates by itself, so don't repeat it; add a short line at most). Press a button for them with press_button only if they already said which one. The card:\n${text}`
+              : `/${spec.key} finished without showing anything.`,
+          },
+        ],
+        _meta: { [CARDS_META]: { cards } },
+      };
     } catch (err) {
       log.warn(`ai: bot tool ${name} failed: ${(err as Error).message}`);
       return fail(`That didn't work: ${(err as Error).message}`);
     }
   }
 
-  forget(convId: string) {
-    this.shown.delete(convId);
-    this.web.delete(convId);
+  private who(conv: Caller) {
+    return conv.where === "fix" ? "stall fixer" : `${conv.ownerName}${isWeb(conv) && conv.ownerId ? " (website)" : ""}`;
   }
 
-  /** What commands showed in each website chat (the cards, kept up to date as they change). */
-  private readonly web = new Map<string, { at: number; posts: Map<string, Record<string, unknown>> }>();
+  /**
+   * Everything a stand-in interaction needs for this chat: where its messages go (the
+   * Discord conversation, or new cards on the website, under `parent` if given) and a
+   * record of what it showed.
+   */
+  private session(conv: Caller, member: GuildMember, parent?: string) {
+    const guild = this.d.guild();
+    const web = isWeb(conv);
+    const post = web ? this.webPoster(conv, parent) : this.d.helper.outletFor(conv.id)?.post;
+    if (!guild || !post || (web && !this.d.cards)) return undefined;
+    const shownNow = new Map<string, Shown>();
+    const buttons = this.shown.get(conv.id) ?? new Map<string, Shown>();
+    this.shown.set(conv.id, buttons);
+    if (this.shown.size > 500) this.shown.delete(this.shown.keys().next().value!);
+    const cards = this.d.cards;
+    return {
+      shown: () => [...shownNow.values()],
+      deps: async (): Promise<VirtualDeps> => ({
+        client: this.d.client,
+        guild,
+        member,
+        user: member.user,
+        channel: conv.channelId ? ((await this.d.client.channels.fetch(conv.channelId).catch(() => null)) as TextBasedChannel | null) : null,
+        post,
+        shown: (s) => {
+          shownNow.set(s.handle.id, s);
+          for (const row of s.components) for (const c of row.components ?? []) if (c.custom_id) buttons.set(String(c.custom_id), s);
+        },
+        web: web && cards ? { bindTracker: (cardId, requestId, header) => cards.bindTracker(cardId, requestId, header) } : undefined,
+      }),
+    };
+  }
 
-  private webPoster(convId: string): Poster {
-    let chat = this.web.get(convId);
-    if (!chat) {
-      chat = { at: Date.now(), posts: new Map() };
-      this.web.set(convId, chat);
-      // Website chats don't end the way Discord conversations do: forget ones idle for a day.
-      for (const [k, v] of this.web) if (Date.now() - v.at > 86_400_000) this.forget(k);
-    }
-    const posts = chat.posts;
-    chat.at = Date.now();
+  /** Presses a button (or picks from a menu) on something shown, as `member`. */
+  private async press(conv: Caller, member: GuildMember, target: Shown, id: string, choice?: string[]): Promise<{ shown: Shown[]; error?: string }> {
+    const registry = this.d.registry();
+    const run = this.session(conv, member, isWeb(conv) && target.handle.id.startsWith("c_") ? target.handle.id : undefined);
+    if (!registry || !run) return { shown: [], error: "The bot isn't ready right now." };
+    const vi = new VirtualComponent(await run.deps(), id, target, choice);
+    await registry.handle(vi as never);
+    await sleep(SETTLE_MS);
+    if (vi.neededForm) return { shown: [], error: "That button opens a form, which only works in Discord. They can press it there (/requests and the other commands show the same things)." };
+    return { shown: run.shown() };
+  }
+
+  /** A saved website card as something a stand-in interaction can press and edit. */
+  private cardTarget(c: StoredCard | undefined): Shown | undefined {
+    const cards = this.d.cards;
+    if (!c || !cards || c.deleted) return undefined;
+    const p = cards.payloadOf(c);
+    return {
+      handle: { id: c.id, edit: async (e) => void cards.edit(c.id, e), delete: async () => cards.delete(c.id) },
+      content: p.content,
+      embeds: p.embeds,
+      components: p.components,
+    };
+  }
+
+  forget(convId: string) {
+    this.shown.delete(convId);
+  }
+
+  /** On the website, each message a command posts becomes a saved card. */
+  private webPoster(conv: Caller, parent?: string): Poster {
+    const cards = this.d.cards!;
     return async (p) => {
-      const id = `web-${randomUUID()}`;
-      posts.set(id, p);
-      return {
-        id,
-        edit: async (e) => void posts.set(id, { ...(posts.get(id) ?? {}), ...e }),
-        delete: async () => void posts.delete(id),
-      };
+      const c = cards.create({ conv: conv.id, owner: conv.owuiId ?? "", discordId: conv.ownerId, parent }, p);
+      return { id: c.id, edit: async (e) => void cards.edit(c.id, e), delete: async () => cards.delete(c.id) };
     };
   }
 
@@ -381,12 +440,79 @@ export class BotTools {
       const member = conv.ownerId ? await this.member(conv.ownerId) : null;
       if (member) {
         lines.push(
-          `- You're talking with ${member.displayName} on the website. Their account is linked to their Discord account, so commands run as them${this.isAdmin(member) ? " (they're an admin)" : ""}. Live request trackers go to their Discord DMs.`,
-          "- Command results come back as text: tell them what happened in a sentence or two. To pick a search result or press any other button, use press_button with its button id.",
+          `- You're talking with ${member.displayName} on the website. Their account is linked to their Discord account, so commands run as them${this.isAdmin(member) ? " (they're an admin)" : ""}.`,
+          "- What a command shows appears in the chat as a card with working buttons, and a request's card turns into its live tracker. Don't repeat what a card says: add a short line at most. Press a button for them with press_button only if they already said which one; otherwise let them tap it.",
         );
       } else lines.push(`- This website account isn't linked to a Discord member, so only look-ups work. To request or fix things, an admin has to link it with /admin web link in Discord.`);
     }
     return lines.join("\n");
+  }
+
+  // ---- the card app's reads -----------------------------------------------------------
+
+  /** Presses already handled (the card app sends each tap with a one-time nonce). */
+  private readonly nonces = new Map<string, number>();
+  private readonly pressing = new Set<string>();
+
+  /**
+   * The card app reads through Open WebUI (as the person looking at it, identified by the
+   * X-OpenWebUI-User-Id header): the app itself, a card's current state, or a button press
+   * on a card. Presses go through here rather than tools/call because Open WebUI asks
+   * "allow this tool call?" with the raw arguments for every tool call an app makes; a tap on
+   * the card's own button is already the person saying yes.
+   */
+  async readResource(conv: Caller | undefined, uri: string): Promise<Record<string, unknown>> {
+    const cards = this.d.cards;
+    if (uri === CARD_URI && cards) {
+      return { contents: [{ uri, mimeType: CARD_APP_MIME, text: cardAppHtml(), _meta: { ui: { csp: CARD_CSP, prefersBorder: false } } }] };
+    }
+    const m = /^mediahub:\/\/(card|press)\/([A-Za-z0-9_-]+)(?:\?(.*))?$/.exec(uri);
+    if (!m || !cards) throw { code: -32002, message: `Resource not found: ${uri}` };
+    const answer = (o: unknown) => ({ contents: [{ uri, mimeType: "application/json", text: JSON.stringify(o) }] });
+    const q = new URLSearchParams(m[3] ?? "");
+    const card = cards.get(m[2]!);
+    if (!card) return answer({ error: "This card isn't around any more (cards are cleared after a few weeks).", gone: true });
+    const owuiId = conv?.owuiId ?? "";
+    const member = conv?.ownerId ? await this.member(conv.ownerId) : null;
+    const admin = this.isAdmin(member);
+    const mine = (owuiId && card.owner === owuiId) || (conv?.ownerId && conv.ownerId === card.discordId);
+    if (!mine && !admin) return answer({ error: "This card belongs to someone else.", gone: true });
+
+    if (m[1] === "card") {
+      if (card.requestId !== undefined) this.d.refreshTracker?.(card.requestId);
+      const read = cards.read(card);
+      return answer(read.etag === q.get("v") ? { unchanged: true, etag: read.etag, poll: read.poll } : read);
+    }
+
+    // A tap on one of the card's buttons (or a pick from its menu).
+    const button = q.get("button") ?? "";
+    const choice = q.get("choice");
+    const nonce = q.get("n") ?? "";
+    const done = (error?: string) => answer({ ...cards.read(cards.get(card.id) ?? card), ...(error ? { error } : {}) });
+    if (!member) return done(NOT_LINKED.replace(/ \(find_title.*?\)/, ""));
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(nonce)) return done("That tap didn't come from the card.");
+    for (const [k, at] of this.nonces) if (Date.now() - at > 3_600_000) this.nonces.delete(k);
+    if (this.nonces.has(nonce)) return done();
+    this.nonces.set(nonce, Date.now());
+    const target = this.cardTarget(card);
+    if (!target || !hasControl(target.components, button)) return done("That button isn't on the card any more.");
+    if (choice !== null) {
+      const menu = target.components.flatMap((r) => (r.components ?? []) as Array<Record<string, unknown>>).find((x) => x.custom_id === button);
+      if (!((menu?.options as Array<{ value: string }> | undefined) ?? []).some((o) => String(o.value) === choice)) return done("That isn't one of the menu's choices.");
+    }
+    if (this.pressing.has(card.id)) return done("Still working on your last tap…");
+    this.pressing.add(card.id);
+    try {
+      const by: Caller = { id: card.conv, where: "web", ownerId: member.id, ownerName: member.displayName, owuiId };
+      log.info(`ai: ${member.displayName} (website) tapped ${button}${choice !== null ? ` → ${choice}` : ""} on a card`);
+      const run = await this.press(by, member, target, button, choice === null ? undefined : [choice]);
+      return done(run.error);
+    } catch (err) {
+      log.warn(`ai: a website tap on ${button} failed: ${(err as Error).message}`);
+      return done(`That didn't work: ${(err as Error).message}`);
+    } finally {
+      this.pressing.delete(card.id);
+    }
   }
 
   private async rpc(msg: Record<string, unknown>, conv?: Caller): Promise<Record<string, unknown> | undefined> {
@@ -398,7 +524,7 @@ export class BotTools {
       case "initialize":
         return ok({
           protocolVersion: typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-06-18",
-          capabilities: { tools: { listChanged: false } },
+          capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
           serverInfo: { name: "mediahub-bot", version: "1.0.0" },
           instructions: await this.instructions(conv),
         });
@@ -408,6 +534,17 @@ export class BotTools {
         return ok({ tools: await this.list(conv) });
       case "tools/call":
         return ok(await this.call(conv, String(params.name ?? ""), (params.arguments as Record<string, unknown>) ?? {}));
+      case "resources/list":
+        return ok({ resources: this.d.cards ? [{ uri: CARD_URI, name: "card", title: "The bot's cards", mimeType: CARD_APP_MIME, _meta: { ui: { csp: CARD_CSP } } }] : [] });
+      case "resources/templates/list":
+        return ok({ resourceTemplates: [] });
+      case "resources/read":
+        try {
+          return ok(await this.readResource(conv, String(params.uri ?? "")));
+        } catch (err) {
+          const e = err as { code?: number; message?: string };
+          return { jsonrpc: "2.0", id, error: { code: e.code ?? -32603, message: e.message ?? "Internal error" } };
+        }
       default:
         // Includes the newer protocol's server/discover probe: any error makes clients fall back to initialize.
         return { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${String(msg.method)}` } };

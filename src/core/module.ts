@@ -48,6 +48,8 @@ export interface FixOutcome {
 export interface Hooks {
   /** The AI helper: try to unstick a request whose tracker has been stuck for a day. */
   stallFixer?: (r: TrackedRequest, t: RqTracker) => Promise<FixOutcome | undefined>;
+  /** Someone is watching this request's tracker on the website: check it soon (throttled). */
+  refreshTracker?: (requestId: number) => void;
 }
 
 interface CommandBase {

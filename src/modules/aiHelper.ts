@@ -40,6 +40,9 @@ import { BotTools, botToolsKey } from "../ai/botTools.js";
 import { arrTools } from "../ai/arrTools.js";
 import { LibraryIndex } from "../ai/library.js";
 import { WebLinks } from "../ai/webLinks.js";
+import { WebCards } from "../ai/webCards.js";
+import { RQ_FINAL, RequestTrackerStore } from "../requests/store.js";
+import { trackerPayload } from "../requests/render.js";
 import { webAccountCommands } from "./webAccounts.js";
 import { buildAdapters } from "../redownload/arr.js";
 import type { Registry } from "../core/registry.js";
@@ -173,7 +176,39 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       name: async (id) => (await guild()?.members.fetch(id).catch(() => null))?.displayName ?? "a member",
     });
     const links = new WebLinks(store);
-    const botTools = new BotTools({ client, guild, registry: getRegistry, helper, access: ctx.access, key: toolsKey, extra, links });
+    // What commands show on the website: saved cards; a request's tracker card is drawn from the tracker itself.
+    const tstore = new RequestTrackerStore(store);
+    const cards = new WebCards({
+      store,
+      tracker: (id) => {
+        const r = store.requestById(id);
+        const t = tstore.get(id);
+        return r && t ? { payload: trackerPayload(r, t) as never, state: t.state, final: RQ_FINAL.includes(t.state) } : undefined;
+      },
+      names: (text) =>
+        text
+          .replace(/<@!?(\d+)>/g, (m, id: string) => {
+            const mem = guild()?.members.cache.get(id);
+            return mem ? `@${mem.displayName}` : id === client.user?.id ? `@${client.user.username}` : "@member";
+          })
+          .replace(/<@&(\d+)>/g, (m, id: string) => `@${guild()?.roles.cache.get(id)?.name ?? "role"}`)
+          .replace(/<#(\d+)>/g, (m, id: string) => {
+            const ch = guild()?.channels.cache.get(id) as { name?: string } | undefined;
+            return `#${ch?.name ?? "channel"}`;
+          }),
+    });
+    const botTools = new BotTools({
+      client,
+      guild,
+      registry: getRegistry,
+      helper,
+      access: ctx.access,
+      key: toolsKey,
+      extra,
+      links,
+      cards,
+      refreshTracker: (id) => ctx.hooks.refreshTracker?.(id),
+    });
 
     async function whoIs(userId: string): Promise<{ member: GuildMember | null; asker: Asker }> {
       const g = guild() ?? (await client.guilds.fetch(cfg.guildId).catch(() => undefined));
@@ -471,6 +506,8 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
         if (!canReadThreads) log.warn("ai: the Message Content intent is off, so in private threads members need to @mention the bot on each message. Turn it on in the Discord Developer Portal → Bot → Privileged Gateway Intents.");
         void checkConnection();
         sweeper = setInterval(() => void sweep().catch(() => undefined), SWEEP_MS);
+        const gone = cards.prune();
+        if (gone) log.info(`ai: cleared ${gone} old website card(s)`);
         // Read the Plex library once up front, so the first "do we have…?" is quick.
         if (library) {
           const t0 = Date.now();

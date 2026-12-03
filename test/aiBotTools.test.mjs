@@ -110,7 +110,7 @@ test("/mcp needs the key, answers JSON-RPC, and turns down the newer protocol's 
   assert.equal(noKey.status, 401);
   const init = await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } })).json();
   assert.equal(init.result.protocolVersion, "2025-11-25");
-  assert.deepEqual(init.result.capabilities, { tools: { listChanged: false } });
+  assert.deepEqual(init.result.capabilities, { tools: { listChanged: false }, resources: { listChanged: false } });
   const probe = await (await rpc(env, { jsonrpc: "2.0", id: 2, method: "server/discover" })).json();
   assert.equal(probe.error.code, -32601);
   assert.equal((await rpc(env, { jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
@@ -262,7 +262,7 @@ test("website: /admin web link gives an account its member's tools; commands run
   // /request movie on the website: the results card comes back as text with its buttons.
   const shown = await callTool(env, web(env, "w1"), "request_movie", { query: "heat" });
   assert.equal(shown.isError, undefined);
-  assert.match(shown.content[0].text, /^The bot's reply \(summarize it for them; you can press its buttons with press_button\):/);
+  assert.match(shown.content[0].text, /^Shown to them as a card in the chat, with working buttons/);
   const button = /\(button id: ([^)]+)\)/.exec(shown.content[0].text)?.[1];
   assert.ok(button, shown.content[0].text);
   // Nothing was posted in Discord channels for this (the website chat has no channel).
@@ -286,4 +286,116 @@ test("Discord conversations keep working with the website user header present (i
   env.client.emit("messageCreate", env.message("u1", "bot request game of thrones", { channel: dm, guild: false }));
   await until(() => live(env, dm.id).some((p) => p.content === "Done, it's on its way."));
   assert.ok(owui.state.mcpCalls.some((c) => c.method === "tools/call" && c.params.name === "request_series" && !c.result?.isError));
+});
+
+// ---- cards and live trackers on the website ---------------------------------------------
+
+const read = async (env, headers, uri) => {
+  const j = await (await rpc(env, { jsonrpc: "2.0", id: 9, method: "resources/read", params: { uri } }, headers)).json();
+  if (j.error) return { rpcError: j.error };
+  const c = j.result.contents[0];
+  return c.mimeType === "application/json" ? JSON.parse(c.text) : c;
+};
+async function linked(env, account, member) {
+  const i = fakeInteraction({ options: { account }, userId: "admin1" });
+  i.options.getUser = (n) => (n === "member" ? { id: member, bot: false } : null);
+  await env.ai.subcommands.find((s) => s.name === "link").execute(i);
+}
+
+test("website cards: the command's card, a tap on it, and the live tracker it turns into", async () => {
+  const env = await setup();
+  await linked(env, "w1", "u1");
+  const me = web(env, "w1");
+  // Open WebUI draws command tools with the card app (only on the website).
+  const list = (await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "tools/list" }, me)).json()).result.tools;
+  assert.deepEqual(list.find((t) => t.name === "request_movie")._meta, { ui: { resourceUri: "ui://mediahub-bot/card.html" } });
+  assert.equal(list.find((t) => t.name === "press_button")._meta, undefined);
+  assert.equal(list.find((t) => t.name === "find_title")._meta, undefined);
+  const discord = (await env.ai.botTools.list({ id: "x", where: "dm", ownerId: "u1", ownerName: "u1" })).find((t) => t.name === "request_movie");
+  assert.equal(discord._meta, undefined, "Discord conversations don't get the card app");
+
+  // The app itself.
+  const app = await read(env, me, "ui://mediahub-bot/card.html");
+  assert.equal(app.mimeType, "text/html;profile=mcp-app");
+  assert.match(app.text, /ui\/initialize/);
+  assert.ok(app._meta.ui.csp.resourceDomains.includes("https://image.tmdb.org"));
+
+  // /request movie: one card, described for the model, with the card in _meta for the app.
+  const result = await callTool(env, me, "request_movie", { query: "matrix" });
+  const [snap] = result._meta["mediahub/cards"].cards;
+  assert.match(snap.card.id, /^c_/);
+  assert.equal(snap.card.embeds.length > 0 || snap.card.content.length > 0, true);
+  const results = snap.card.rows.flatMap((r) => r.buttons ?? []);
+  const pick = results.find((b) => b.id === "seerr:movie:603");
+  assert.equal(pick.label, "1. The Matrix");
+  assert.ok(snap.poll > 0, "a fresh card is polled");
+
+  // Polling: unchanged → just the next poll time.
+  assert.deepEqual(Object.keys(await read(env, me, `mediahub://card/${snap.card.id}?v=${snap.etag}`)).sort(), ["etag", "poll", "unchanged"]);
+
+  // Someone else's card: no.
+  await linked(env, "w2", "u2");
+  const theirs = await read(env, web(env, "w2"), `mediahub://card/${snap.card.id}`);
+  assert.equal(theirs.gone, true);
+  assert.match(theirs.error, /belongs to someone else/);
+  assert.match((await read(env, me, `mediahub://press/${snap.card.id}?button=seerr:movie:604&n=abcdef123456`)).error, /isn't on the card any more/, "disabled buttons can't be pressed");
+
+  // A tap on "1. The Matrix": requested, and the same card becomes the live tracker (no DM card).
+  const before = up.calls.length;
+  const tapped = await read(env, me, `mediahub://press/${snap.card.id}?button=${encodeURIComponent("seerr:movie:603")}&n=nonce-one-123`);
+  assert.equal(tapped.error, undefined, tapped.error);
+  assert.equal(up.calls.slice(before).filter((c) => c.path === "/seerr/api/v1/request" && c.method === "POST").length, 1);
+  const live = await until(async () => {
+    const r = await read(env, me, `mediahub://card/${snap.card.id}`);
+    return r.card?.tracker ? r : undefined;
+  });
+  assert.equal(live.card.content, "✅ Requested! This card keeps you posted until it's ready.");
+  assert.equal(live.card.tracker.final, false);
+  assert.ok(live.poll > 0 && live.poll <= 15_000);
+  assert.ok(live.card.rows.some((r) => r.buttons?.some((b) => b.label === "Refresh")));
+  assert.equal(env.posts.filter((p) => p.channelId?.startsWith("dm")).filter((p) => p.embeds?.length).length, 0, "no tracker card in their Discord DMs");
+  // The same tap again (a retry): nothing happens twice.
+  const again = await read(env, me, `mediahub://press/${snap.card.id}?button=${encodeURIComponent("seerr:movie:603")}&n=nonce-one-123`);
+  assert.equal(again.error, undefined);
+  assert.equal(up.calls.slice(before).filter((c) => c.path === "/seerr/api/v1/request" && c.method === "POST").length, 1);
+  // Refresh works from the website too.
+  const refreshed = await read(env, me, `mediahub://press/${snap.card.id}?button=${encodeURIComponent(live.card.rows[0].buttons[0].id)}&n=nonce-two-123`);
+  assert.equal(refreshed.error, undefined);
+  assert.ok(refreshed.card.tracker);
+});
+
+test("website cards: the model's press_button finds a card after a restart, and replies go under it", async () => {
+  const env = await setup();
+  await linked(env, "w1", "u1");
+  const me = web(env, "w1", "chat-7");
+  const result = await callTool(env, me, "request_movie", { query: "matrix" });
+  const id = result._meta["mediahub/cards"].cards[0].card.id;
+  env.ai.botTools.forget("web:chat-7"); // what a restart loses
+  const pressed = await callTool(env, me, "press_button", { button: "seerr:movie:603" });
+  assert.equal(pressed.isError, undefined, pressed.content[0].text);
+  assert.match(pressed.content[0].text, /^Pressed\. The card in the chat updates by itself/);
+  const card = await until(async () => {
+    const r = await read(env, me, `mediahub://card/${id}`);
+    return r.card?.tracker ? r : undefined;
+  });
+  assert.equal(card.card.content, "✅ Requested! This card keeps you posted until it's ready.");
+  // Another chat can't press it.
+  assert.equal((await callTool(env, web(env, "w1", "chat-8"), "press_button", { button: "seerr:movie:603" })).isError, true);
+});
+
+test("website cards: an unlinked account can't tap, and an admin can look", async () => {
+  const env = await setup();
+  await linked(env, "w1", "u1");
+  const result = await callTool(env, web(env, "w1"), "request_movie", { query: "matrix" });
+  const id = result._meta["mediahub/cards"].cards[0].card.id;
+  // The admin's own website account.
+  await linked(env, "owui-admin", "admin1");
+  const seen = await read(env, web(env, "owui-admin"), `mediahub://card/${id}`);
+  assert.equal(seen.card.id, id);
+  // w1 unlinked: still their card, but taps need the link.
+  const un = fakeInteraction({ options: { account: "w1" }, userId: "admin1" });
+  await env.ai.subcommands.find((s) => s.name === "unlink").execute(un);
+  const r = await read(env, web(env, "w1"), `mediahub://press/${id}?button=seerr:movie:603&n=abcdef123456`);
+  assert.match(r.error, /isn't linked to a Discord member yet/);
+  assert.equal((await read(env, web(env, "w1"), "mediahub://nothing/here")).rpcError.code, -32002);
 });

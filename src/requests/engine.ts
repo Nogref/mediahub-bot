@@ -12,6 +12,7 @@ import { log } from "../core/logger.js";
 import { snapshot, type ProgressDeps, type Snapshot } from "./progress.js";
 import { requestLabel, signature, trackerPayload } from "./render.js";
 import { RQ_FINAL, type RequestTrackerStore, type RqTracker } from "./store.js";
+import type { TrackerHome } from "../ai/virtual.js";
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -44,6 +45,8 @@ export interface RequestEngineDeps {
 
 interface Editable {
   editReply(p: unknown): Promise<unknown>;
+  /** The AI helper's stand-in interactions: where the tracker should live instead of a new DM. */
+  trackerHome?(requestId: number): TrackerHome | undefined;
 }
 
 export class RequestEngine {
@@ -83,8 +86,16 @@ export class RequestEngine {
     if (!r) return undefined;
     const note = opts.note ? `\n${opts.note}` : "";
     const existing = this.d.tstore.get(requestId);
+    const home = opts.reply?.trackerHome?.(requestId);
     if (existing && !RQ_FINAL.includes(existing.state)) {
       // Asked again for something already tracked: show the same card.
+      if (opts.reply && home && "web" in home) {
+        // On the website, the card in the chat shows the live tracker from now on.
+        const header = `You've already asked for this. Here's where it's at:${note}`;
+        home.web(header);
+        await opts.reply.editReply({ ...trackerPayload(r, existing), content: header }).catch(() => undefined);
+        return existing;
+      }
       if (opts.reply) {
         this.replies.set(requestId, { i: opts.reply, at: Date.now(), header: `You've already asked for this. Here's where it's at:${note}` });
         await this.update(r, existing, true);
@@ -111,9 +122,17 @@ export class RequestEngine {
     }
     t.nextCheckAt = now + (EVERY[t.state] ?? 3 * MIN);
     this.d.tstore.save(t);
+    // Asked through the AI helper on the website: the card in the chat becomes the live tracker (no DM card).
+    if (home && "web" in home && opts.reply) {
+      const header = `✅ Requested! This card keeps you posted until it's ready.${note}`;
+      home.web(header);
+      this.shown.set(r.id, signature(t));
+      await opts.reply.editReply({ ...trackerPayload(r, t), content: header }).catch(() => undefined);
+      if (t.state === "declined") await this.finish(r, t);
+      return t;
+    }
     // Asked through the AI helper in their DMs: the card it's showing there becomes the tracker.
-    const home = (opts.reply as { trackerHome?: () => { channelId: string; messageId: string } | undefined } | undefined)?.trackerHome?.();
-    if (home && opts.reply) {
+    if (home && "channelId" in home && opts.reply) {
       t.dmChannelId = home.channelId;
       t.dmMessageId = home.messageId;
       t.intro = `✅ Requested! This card keeps you posted until it's ready.${note}`;

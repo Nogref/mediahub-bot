@@ -331,7 +331,16 @@ The same tools work when you and your friends chat with the model on the Open We
 3. **Share the model with your friends** (its visibility in Workspace → Models). Open WebUI 0.13 also checks the **base model** it's built on: in Admin Settings → Models, open that base model and share it too, or friends get "Model not found".
 4. Make their Open WebUI accounts, then link each one to their Discord account in Discord: `/admin web link account:<their name or email> member:@them` (the account box suggests the website's accounts as you type). Leave out `member` to link your own. `/admin web linked` lists links; `/admin web unlink` removes one.
 
-A **linked** account gets exactly what that member has in Discord: the same commands (`request_movie`, `missing`, `redownload_start`…), admin tools only for admins, and the same limits. Commands run as them: a request on the website is their request, and its live tracker comes to their Discord DMs. On the website, what a command shows comes back to the model as text, with its buttons, so the model can press the right one (e.g. the search result to request). An account that **isn't linked** can only look things up (`find_title`, `library_search`, `recently_added`, `title_status`, `downloads`, `upcoming`, `recent_activity`), and the model is told to say an admin needs to link it.
+A **linked** account gets exactly what that member has in Discord: the same commands (`request_movie`, `missing`, `redownload_start`…), admin tools only for admins, and the same limits. Commands run as them, so a request on the website is their request. An account that **isn't linked** can only look things up (`find_title`, `library_search`, `recently_added`, `title_status`, `downloads`, `upcoming`, `recent_activity`), and the model is told to say an admin needs to link it.
+
+**Cards and live trackers in the chat.** On the website, whatever a command would post in Discord shows up in the chat as a card: the same embeds, posters, fields and buttons, drawn to match Open WebUI (light or dark). It's an [MCP App](https://modelcontextprotocol.io/extensions/apps), which Open WebUI 0.13 shows by itself; there's nothing to install.
+
+- **Buttons work.** Tap a search result on a `/request` card and it's requested, just like in Discord. Menus, links and Refresh work too. A tap goes straight to the bot as the person looking at the card (only the card's owner and admins can see or press it). Buttons that open a form say to use Discord.
+- **The request card becomes the live tracker.** No tracker card in Discord: the card in the chat goes from searching to downloading (with a progress bar and time left) to ✅ on Plex, checking every few seconds while something downloads and stopping once it's done. They still get the usual one-line Discord DM when it's ready, so their phone buzzes.
+- **Reopening a chat** shows each card as it is now, not as it was.
+- The model can press buttons too (`press_button`) when someone has already said which one, and the card updates in place. Cards are saved (`/data/bot.db`), so they keep working after a restart, and are cleared after 45 days.
+
+If cards say *Invalid app binding*, Open WebUI's secret key changed (it keeps one in its data folder, or `WEBUI_SECRET_KEY`); ask again to get fresh cards.
 
 ## Status board
 
