@@ -59,7 +59,7 @@ jobs:
             type=sha,format=short
 
       - name: Build (load locally for the smoke test)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64
@@ -89,7 +89,7 @@ jobs:
           grep -q "running without Discord" boot.log
 
       - name: Push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64
