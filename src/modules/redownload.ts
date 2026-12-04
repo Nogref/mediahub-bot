@@ -638,7 +638,7 @@ export const redownload: ModuleFactory = (ctx) => {
       { ...ADMIN_SUB, name: "overview", description: "Settings, safety checks and what's running", execute: overview },
     ],
     components: { rdc: onCard, rdl: onLog, rdt: onTracker },
-    start: () => {
+    startCore: () => {
       engine.start();
       const pending = rstore.activeJobs().length;
       if (pending) log.info(`redownload: resuming ${pending} job(s) from before the restart`);

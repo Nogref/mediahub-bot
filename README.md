@@ -1,6 +1,8 @@
 # MediaHub bot
 
-A self-hosted Discord bot for a Plex + Seerr + Radarr/Sonarr + Tautulli + Lidarr/Aurral + Wizarr stack. Friends request movies, shows and albums from Discord, get a live tracker in their DMs that shows how each request is going (and a message when it's ready), report broken files or replace them themselves, and pick what pings them. Admins get a live status board, and admins and trusted "Inviters" hand out Wizarr invites. Optionally, an [AI helper](#ai-helper-open-webui) answers plain-language questions ("can you add Dune?", "why isn't my show here yet?") through your own Open WebUI model.
+A self-hosted helper for a Plex + Seerr + Radarr/Sonarr + Tautulli + Lidarr/Aurral + Wizarr stack. Friends request movies, shows and albums from Discord or the [Open WebUI website](#on-the-open-webui-website-too), get a live tracker that shows how each request is going (and a message when it's ready, by Discord DM, [email or phone push](#email-and-phone-push)), report broken files or replace them themselves, and pick what pings them. [Automations](#automations) quietly fix stuck downloads, flag bad files, fill in missing episodes and watch the apps' health, then tell you what they did. Admins get a live status board, and admins and trusted "Inviters" hand out Wizarr invites. Optionally, an [AI helper](#ai-helper-open-webui) answers plain-language questions ("can you add Dune?", "why isn't my show here yet?") through your own Open WebUI model.
+
+Discord is one way in, not a requirement: the bot also [runs without Discord](#without-discord), for the website, email and phone push.
 
 Two rules shape the design:
 
@@ -28,6 +30,7 @@ Two rules shape the design:
 | `/plex` | everyone | Link your Plex account with one sign-in, or see/unlink the one you linked (your Plex sign-in isn't kept) |
 | `/plezy` | everyone | Posts the Plezy guide **publicly** in the current channel (for "how do I watch?" questions) |
 | `/pings` | everyone | Choose what the bot @-pings you about (Server status; plus Movies, TV and Music while announcements are on) |
+| `/notify [send_to] [email] [push_topic] [test]` | everyone | Get your updates (request ready, download stuck, redownload done…) by Discord DM, email, phone push or all of them; `push_topic: new` makes a private ntfy topic. Only when [email or push](#email-and-phone-push) is set up |
 | `/status` · `/stats` · `/random movie` · `/help` | everyone | Service check, library numbers, a random movie, a short guide to the bot |
 | `/invite create [user] [name] [expiry] [uses]` | 🎟️ inviter | Creates a Wizarr invite. With `user:@someone`, the bot DMs them the link |
 | `/invite list` · `/invite revoke` | 🎟️ inviter | Active invites (inviters see their own, admins all) and revoking them |
@@ -44,6 +47,8 @@ Two rules shape the design:
 | `/admin suggestions top` · `review on/off` | 🔒 admin | Most-liked open ideas; or have every suggestion wait for an admin before it's posted |
 | `/admin aurral link user:@x username:…` | 🔒 admin | Connect a member to an Aurral account they already have |
 | `/admin web link account:… [member:@x]` · `unlink` · `linked` · `access` | 🔒 admin | Link an Open WebUI website account to a Discord member, or let Open WebUI accounts in without Discord ([details](#on-the-open-webui-website-too)) |
+| `/admin auto status` · `on` · `off` · `run` · `approvals` | 🔒 admin | The [automations](#automations): what each does and its last run, switch one on or off, run one now, and bad files waiting for your OK to replace |
+| `/admin alerts [test]` | 🔒 admin | Where admin alerts go (Discord, email, phone push), with a test |
 
 🎟️ = admins and the Inviter role. 🔒 = admins. Everything else is open to every member.
 
@@ -117,7 +122,7 @@ Every push to `main` builds an image and publishes it as **`ghcr.io/nogref/media
 
 1. Copy `unraid/my-mediahub-bot.xml` to the flash drive at `/boot/config/plugins/dockerMan/templates-user/my-mediahub-bot.xml` (e.g. via the `flash` share). **Keep that exact name, and make sure no other copy is in that folder** (see the box below).
 2. **Docker** tab → **Add Container** → **Template** dropdown → **mediahub-bot**.
-3. Fill in `DISCORD_TOKEN`, `GUILD_ID`, the channel IDs and the services you use. Leave the rest empty. Click **Show more settings** for tuning options.
+3. Fill in `DISCORD_TOKEN`, `GUILD_ID`, the channel IDs and the services you use (or leave the Discord ones empty to [run without Discord](#without-discord)). Leave the rest empty. Click **Show more settings** for tuning options, email, phone push and the automations.
 4. **Network Type**: pick the same custom network as your other containers so URLs like `http://lidarr:8686` work (see section 3). On plain *bridge*, use `http://<unraid-ip>:<port>` URLs instead.
 5. **Apply**. Updates arrive through Unraid's usual **Check for Updates**.
 
@@ -473,6 +478,46 @@ If upgrades are allowed in that quality profile, Sonarr/Radarr will usually repl
 
 **Shared switches:** pause, bans, approve-first and the Plex check under `/admin redownloads` apply to `/missing` too, and `/admin redownloads overview` lists searches in progress. One search per season at a time; at most 10 at once server-wide.
 
+## Automations
+
+The bot fixes what's safe to fix on its own, then tells you what it did ("fix, then tell me"). Anything that would delete a file in your library waits for your OK. Each one is on by default (the `AUTO_*` settings), can be switched with `/admin auto on|off`, and `/admin auto run` runs one now and shows what it did (or what it's keeping an eye on). Reports go to the Discord log channel (`/setup channels redownload_log:#…`, or the admin channel) and by [email and push](#email-and-phone-push).
+
+**Queue doctor** (every 10 minutes): looks over *everything* in Radarr's and Sonarr's download queues, not just members' requests.
+- **Failed downloads**, and ones that can't be used (a sample, no video files, an `.exe`, password-protected): removed from the download client, that release blocklisted, and a new search started. It waits 15 minutes first, since Radarr/Sonarr often handle failures themselves.
+- **Stalled downloads** (no seeds, no connections, or no progress for `AUTO_STALL_HOURS`, 6): the same.
+- **Waiting for a manual import** because the release was matched by ID: imported, but only the files Radarr/Sonarr have nothing against.
+- **Not an upgrade** for the copy you already have: the download is removed (the library copy stays) and the release blocklisted.
+- **Anything else**: the [AI helper](#ai-helper-open-webui) gets one go first (`AUTO_AI_FALLBACK`), otherwise you get one note saying it needs a look.
+- After `AUTO_MAX_TRIES` (3) fixes of the same title in a week it stops and asks you instead, so a title that keeps failing can't loop forever. It never touches files in the library, and it coordinates with the request trackers' own stall fixer so they don't both act on one title.
+
+**Bad-file check** (after each import: Radarr/Sonarr webhooks trigger it, and it sweeps the import history every 30 minutes): flags copies that are clearly wrong:
+- a camera copy (CAM, telesync, telecine) recorded in a cinema;
+- much shorter than the movie (under 75%) or episode (under 50%) should be: cut off, or a sample;
+- no audio in the title's original language or one of `AUTO_GOOD_LANGUAGES` (English by default), e.g. a dub-only copy;
+- empty or unreadable (a few MB, or no video track).
+
+Each one is posted with **Replace it** / **Keep it** buttons (Discord, `/admin auto approvals` on the website, and in the email/push when `BOT_PUBLIC_URL` is set). **Replace it** blocklists that release, deletes the file (into your recycling bin, if the app has one) and searches for a better copy. Links in emails only show a confirm page; nothing happens until you press the button on it. They're signed, work once and expire after 7 days.
+
+**Missing search** (every `AUTO_MISSING_HOURS`, 6): monitored episodes that aired over a day ago and monitored, released movies with no file get searched, at most `AUTO_MISSING_PER_RUN` (25) a run, each title backing off 1, 2, 4, then 7 days between searches so your indexers aren't hammered. The next report says which turned up.
+
+**Health watch** (every 5 minutes): Radarr/Sonarr/Lidarr's own health warnings (indexers failing, download client unreachable, root folder missing…), free disk space (under `AUTO_DISK_MIN_GB`, 50, or 5%), and Plex remote access dropping (once it has worked). A failing indexer or download client is re-tested first, which often clears it; a problem is only reported if it's still there on the next check, and you hear again when it's fixed. Services going up and down are the [status board](#status-board)'s job, which now also alerts by email and push.
+
+## Email and phone push
+
+Set up email (`SMTP_*`) and/or phone push ([ntfy](https://ntfy.sh): `NTFY_*`) and the bot uses them for two things.
+
+**Admin alerts:** everything that goes to the admin channel (health issues, failed downloads, stuck requests, automation reports, services down) also goes to `ADMIN_EMAIL` and the `NTFY_TOPIC` phone topic. Email collects them into one message every `ALERT_DIGEST_MINUTES` (5); push gets `ALERT_PUSH_LEVEL` (warnings and up) at once. Bad files waiting for your OK go out straight away on both, with **Replace it** / **Keep it** buttons when `BOT_PUBLIC_URL` is set (the address your phone can reach the bot at; on a phone, ntfy's buttons work without opening anything). `/admin alerts test:True` checks the setup.
+
+**Everyone's own updates:** with `/notify` each person chooses Discord DMs (the default), email, phone push, or everywhere. `push_topic: new` makes them a private ntfy topic and says how to subscribe in the ntfy app. People who use the website without Discord get email by default, to the address on their Open WebUI account. Discord members whose DMs are closed fall back to email or push if they've set one up. Logins (like Aurral passwords) only ever go by Discord DM.
+
+To get started: install the ntfy app on your phone, subscribe to a long random topic (e.g. `mediahub-admin-k3j9x2`), and set `NTFY_TOPIC` to it. For email, any SMTP account works; with Gmail, use an [app password](https://support.google.com/accounts/answer/185833) and `smtp.gmail.com`, port 587.
+
+## Without Discord
+
+Leave `DISCORD_TOKEN` empty and the bot runs for everything else: the request trackers (on the [website](#on-the-open-webui-website-too) cards, and by email/push), the automations, webhooks, the status checks, the Open WebUI tools and the AI helper on the website. Website accounts can act on their own straight away (the default for `/admin web access` becomes *everyone* Open WebUI has let in; Open WebUI admins are the bot's admins), and the bot's commands still run for them as cards, including `/admin auto`, `/notify` and the rest. `/healthz` shows `"discord": "off"`.
+
+The same goes when Discord *is* set up but isn't there: if the token is wrong the bot logs it and carries on, and if Discord is down at start-up the trackers and automations start anyway after two minutes. Discord comes back with a restart (or by itself, once it connects).
+
 ## Suggestions, and a chat-free server
 
 `/suggest` lets members share ideas without anyone typing in a channel, so you can make the whole server read-only (handy if family members use it and you don't want them seeing everyone's banter).
@@ -596,7 +641,8 @@ Set `LOG_LEVEL=debug` to see each webhook and API call. Logs mask `apikey`/`toke
 
 ```
 src/
-  index.ts              boot: config → store → clients → modules → Discord + webhook server
+  index.ts              boot: config → store → outbox → clients → modules → webhook server
+                        (+ Discord when DISCORD_TOKEN is set; everything else starts without it)
   config.ts             env parsing; unconfigured services become undefined
   core/                 http (timeouts, ApiError), db (SQLite), registry (commands/routing),
                         access gates, ping roles, Discord-side settings, live messages
@@ -605,7 +651,9 @@ src/
   ai/                   AI helper: conversations and turns, instructions, Discord formatting,
                         the bot's commands as MCP tools (botTools.ts, virtual.ts)
   redownload/           /redownload: app adapters, release picking, limits, the job state machine
-  notify/               event types, batching notifier, embed rendering
+  notify/               event types, batching notifier, embed rendering, outbox (email + ntfy)
+  auto/                 automations: runner, queue doctor, bad-file check, missing search,
+                        health watch, approvals (signed links)
   webhooks/             one payload parser per sender
   web/server.ts         Express: /webhook/:service, /healthz
 test/                   node:test suites + mock upstream server
@@ -632,6 +680,9 @@ docker-entrypoint.sh    fixes /data ownership for PUID:PGID, then drops root
 | `/plex` says the account isn't on the share list | They signed in with a different Plex account than the one you shared with, or the invite isn't accepted yet. Once fixed, they run `/plex` again. This only blocks redownloads when `/admin redownloads plexcheck` is on |
 | A redownload says 🆘 needs admin | Follow the log entry: finish the import in the app's Activity → Queue → Manual Import (or restore the old file from the recycling bin), then press **Mark resolved** |
 | Unraid can't pull the image | Make the GHCR package public, or `docker login ghcr.io` (see section 4) |
+| No emails | Check the log for `outbox:` lines. `/admin alerts test:True` sends a test. Port 465 needs `SMTP_SECURE=true`; 587 uses STARTTLS. Gmail needs an app password |
+| Approve buttons in emails/pushes don't work | `BOT_PUBLIC_URL` must be the bot's address as your *phone* reaches it (e.g. a reverse-proxy URL or the Unraid IP and port on your home Wi-Fi). Links expire after 7 days; `/admin auto approvals` always works |
+| The queue doctor removed something it shouldn't have | `/admin auto off which:Queue doctor`, and tell me what the queue item said. It only acts on failed, stalled (`AUTO_STALL_HOURS`) and import-blocked downloads, never on paused or queued ones |
 | The AI helper says it's offline | Check the log line starting `ai:`. Usual causes: `OPENWEBUI_URL` uses localhost (use the container name or host IP), the API key is wrong or API keys aren't allowed, or `OPENWEBUI_MODEL` isn't one of the IDs it lists |
 | The AI only chats, never looks anything up | The startup log says which tools members and admins get. Attach tools to the model in Workspace → Models (or set `AI_MEMBER_TOOL_IDS` to IDs from Admin Settings → Integrations). The model also needs native function calling (Open WebUI's default) |
 | @mentions get answered by DM instead of a thread | The bot can't make private threads in that channel: give it *Create Private Threads* and *Send Messages in Threads* (or re-open the invite link) |

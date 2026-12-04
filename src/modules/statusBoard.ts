@@ -9,6 +9,7 @@ import { log } from "../core/logger.js";
 import type { AppContext, ModuleFactory, SubcommandDef } from "../core/module.js";
 import { healthTargets } from "../services/index.js";
 import { SETUP } from "./parents.js";
+import { alertAdmins } from "../notify/outbox.js";
 
 export interface CheckResult {
   key: string;
@@ -221,9 +222,16 @@ export const statusBoard: ModuleFactory = (ctx) => {
   const signature = (vs: ServiceView[]) => vs.map((v) => `${v.key}:${v.state}`).join("|");
 
   async function headsUp(t: Transition) {
-    const ch = await statusChannel();
-    if (!ch) return;
     const mins = t.downForMs ? Math.max(1, Math.round(t.downForMs / 60_000)) : undefined;
+    alertAdmins({
+      level: t.up ? "ok" : "error",
+      title: t.up ? `${t.name} is back up` : `${t.name} is down`,
+      text: t.up ? (mins ? `It was down for ${mins >= 60 ? `${(mins / 60).toFixed(1)} h` : `${mins} min`}.` : undefined) : `The health check says: ${t.error ?? "error"}.`,
+      key: `status:${t.name}:${t.up ? "up" : "down"}`,
+      source: "status board",
+    });
+    const ch = ctx.client.isReady() ? await statusChannel() : undefined;
+    if (!ch) return;
     const text = t.up
       ? `🟢 **${t.name}** is back up${mins ? ` (was down for ${mins >= 60 ? `${(mins / 60).toFixed(1)} h` : `${mins} min`})` : ""}.`
       : `🔴 **${t.name}** is down (${t.error ?? "error"}).`;
@@ -244,7 +252,7 @@ export const statusBoard: ModuleFactory = (ctx) => {
         log.info(`status: ${t.name} is ${t.up ? "UP" : "DOWN"}`);
         await headsUp(t);
       }
-      if (!statusChannelId()) return;
+      if (!statusChannelId() || !ctx.client.isReady()) return;
 
       const sig = signature(views);
       const due = sig !== lastSig || Date.now() - lastEditAt >= cfg.status.refreshMinutes * 60_000;
@@ -327,8 +335,9 @@ export const statusBoard: ModuleFactory = (ctx) => {
       },
     ],
     subcommands,
-    start: async () => {
-      if (!statusChannelId()) log.info("status: no status channel yet (set one with /setup channels status:#channel); /status still works");
+    // Up/down checks run without Discord too (heads-ups go by email / push).
+    startCore: async () => {
+      if (cfg.discordToken && !statusChannelId()) log.info("status: no status channel yet (set one with /setup channels status:#channel); /status still works");
       // First tick finds the stored board (or posts a new one) and fills it in.
       await tick();
       timer = setInterval(() => void tick(), cfg.status.intervalSeconds * 1000);

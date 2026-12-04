@@ -1,7 +1,11 @@
 /**
- * Entry point: config → store → service clients → Discord client → modules →
- * command registry → webhook server. The bot is a thin shell; if it dies,
- * Seerr/Radarr/Sonarr/Lidarr/Aurral/Wizarr keep working without it.
+ * Entry point: config → store → outbox → service clients → Discord client →
+ * modules → command registry → webhook server. The bot is a thin shell; if it
+ * dies, Seerr/Radarr/Sonarr/Lidarr/Aurral/Wizarr keep working without it.
+ *
+ * Discord is one way in, not a requirement: without DISCORD_TOKEN (or while
+ * Discord is down) the trackers, automations, webhooks, website tools, email
+ * and phone push all keep running.
  */
 import { ApplicationFlags, Client, Events, GatewayIntentBits, Partials, REST, Routes } from "discord.js";
 import { EventEmitter } from "node:events";
@@ -19,6 +23,8 @@ import { aiHelperModule } from "./modules/aiHelper.js";
 import { helpModule } from "./modules/help.js";
 import { moduleFactories } from "./modules/index.js";
 import { Notifier } from "./notify/notifier.js";
+import { noteFromPayload, Outbox, setOutbox } from "./notify/outbox.js";
+import { setPersonalRelay } from "./core/discord.js";
 import { buildServices } from "./services/index.js";
 import { startServer } from "./web/server.js";
 
@@ -28,6 +34,7 @@ async function main() {
 
   const store = new Store(cfg.dataDir);
   const services = buildServices(cfg);
+  const discordOn = Boolean(cfg.discordToken);
   // Guild messages: commands-only channels remove non-command messages (without reading them),
   // and the AI helper answers @mentions. The AI helper also takes DMs and, if the Message
   // Content intent is switched on for the bot, reads follow-ups in its private threads.
@@ -37,13 +44,19 @@ async function main() {
   if (cfg.ai) {
     intents.push(GatewayIntentBits.DirectMessages);
     partials.push(Partials.Channel); // DM channels aren't cached until the first message
-    if (await messageContentAllowed(cfg.discordToken)) intents.push(GatewayIntentBits.MessageContent);
+    if (discordOn && (await messageContentAllowed(cfg.discordToken!))) intents.push(GatewayIntentBits.MessageContent);
   }
   const client = new Client({ intents, partials });
   applyStoredSettings(cfg, store); // channels/links set from Discord win over env
   const roles = new RoleDirectory(store, cfg);
   const access = new Access(cfg);
   const notifier = new Notifier(client, store, cfg, roles);
+  // Email and phone push, for admin alerts and for people who'd rather not use Discord DMs.
+  const outbox = new Outbox({ cfg, store, serverName: () => cfg.serverName ?? client.guilds.cache.get(cfg.guildId)?.name ?? "MediaHub" });
+  setOutbox(outbox);
+  setPersonalRelay({ plan: (id) => outbox.plan(id), send: (id, payload, fallback) => outbox.person(id, noteFromPayload(payload), fallback) });
+  const where = outbox.adminChannels;
+  log.info(`notify: admin alerts go to ${[discordOn ? "Discord" : undefined, ...where].filter(Boolean).join(", ") || "the log only"}${outbox.emailOn || outbox.pushOn ? "; people can choose email/push with /notify" : ""}`);
   const ctx: AppContext = { cfg, store, client, services, notifier, roles, access, bus: new EventEmitter(), hooks: {} };
 
   let registry: Registry | undefined;
@@ -64,6 +77,20 @@ async function main() {
     .map(([k]) => k);
   log.info(`services configured: ${configured.join(", ") || "none"}`);
   log.info(`modules enabled: ${modules.map((m) => m.name).join(", ")}`);
+
+  // What doesn't need Discord starts once, whatever Discord is doing.
+  let coreStarted = false;
+  const startCore = async () => {
+    if (coreStarted) return;
+    coreStarted = true;
+    for (const m of modules) {
+      try {
+        await m.startCore?.();
+      } catch (err) {
+        log.error(`module ${m.name} failed to start`, err);
+      }
+    }
+  };
 
   client.once(Events.ClientReady, async (c) => {
     log.info(`discord: logged in as ${c.user.tag}`);
@@ -92,6 +119,7 @@ async function main() {
     }
     if (found.kind === "ok" || found.kind === "fallback") await registry!.register(c);
     else registry!.status = { ok: false, error: "GUILD_ID doesn't match a server the bot is in", hint: "See the container log for the servers it's in." };
+    await startCore();
     for (const m of modules) {
       try {
         await m.start?.();
@@ -113,8 +141,10 @@ async function main() {
     log.info(`${signal} received, shutting down`);
     for (const m of modules) await Promise.resolve(m.stop?.()).catch(() => undefined);
     await notifier.flushAll().catch(() => undefined);
+    await outbox.flushDigest().catch(() => undefined);
     notifier.stop();
     server.close();
+    outbox.stop();
     await client.destroy().catch(() => undefined);
     store.close();
     process.exit(0);
@@ -122,7 +152,22 @@ async function main() {
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
   process.on("SIGINT", () => void shutdown("SIGINT"));
 
-  await client.login(cfg.discordToken);
+  if (!discordOn) {
+    registry.status = { ok: false, error: "running without Discord", hint: "Set DISCORD_TOKEN and GUILD_ID to add the Discord bot." };
+    await startCore();
+    log.info("ready: running without Discord (website, webhooks, email and phone push)");
+    return;
+  }
+  // Discord down or slow to connect: start everything else anyway.
+  setTimeout(() => {
+    if (coreStarted) return;
+    log.warn("discord: still not connected after 2 minutes; starting the trackers and automations without it");
+    void startCore();
+  }, 120_000).unref();
+  await client.login(cfg.discordToken).catch((err: Error) => {
+    log.error(`discord: couldn't log in: ${err.message.replace(/\.+$/, "")}. Carrying on without Discord (website, webhooks, email and push still work); fix DISCORD_TOKEN and restart to bring it back.`);
+    void startCore();
+  });
 }
 
 /**

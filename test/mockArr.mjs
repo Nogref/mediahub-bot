@@ -198,6 +198,10 @@ export async function startArrMock() {
       s.queue = s.queue.filter((x) => x.id !== id);
       return send(200, {});
     }
+    if (r === "/history/since" && m === "GET") {
+      const since = Date.parse(qp.date ?? 0) || 0;
+      return send(200, s.history.filter((h) => (app === "radarr" ? h.movieId : h.seriesId) && Date.parse(h.date) >= since).map(withItems));
+    }
     if (r === "/history/movie" || r === "/history/series") {
       return send(200, s.history.filter((h) => (app === "radarr" ? h.movieId === Number(qp.movieId) : h.seriesId === Number(qp.seriesId))));
     }

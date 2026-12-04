@@ -419,7 +419,7 @@ export const missing: ModuleFactory = (ctx) => {
       },
     ],
     components: { msc: onCard, mst: onTracker, msl: onLog },
-    start: () => {
+    startCore: () => {
       engine.start();
       const n = mstore.active().length;
       if (n) log.info(`missing: resuming ${n} search(es) from before the restart`);

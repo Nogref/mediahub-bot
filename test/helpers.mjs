@@ -25,6 +25,8 @@ export function fakeConfig(overrides = {}) {
     status: { intervalSeconds: 60, refreshMinutes: 5, failThreshold: 2, slowMs: 2000 },
     redownload: { dailyLimit: 2, titleCooldownHours: 48, maxActive: 3, maxAttempts: 3, attemptTimeoutHours: 24 },
     plexTvUrl: "http://127.0.0.1:9/plextv",
+    alerts: { emailLevel: "info", pushLevel: "warn", digestMinutes: 5 },
+    auto: { queueDoctor: true, badFiles: true, missingSearch: true, healthWatch: true, stallHours: 6, maxTries: 3, aiFallback: true, languages: ["English"], missingHours: 6, missingPerRun: 25, diskMinGb: 50 },
     ...overrides,
   };
 }

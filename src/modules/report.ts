@@ -171,7 +171,7 @@ export const report: ModuleFactory = ({ services, store, cfg, client, notifier }
         autocomplete,
       },
     ],
-    start: () => {
+    startCore: () => {
       const every = Math.max(10, cfg.notify.reconcileMinutes || 10) * 60_000;
       timer = setInterval(() => void sweep(), every);
     },

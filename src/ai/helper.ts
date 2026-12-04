@@ -345,11 +345,16 @@ export class AiHelper {
    * A request tracker has been stuck for a day: let the AI try to get it
    * moving. If Open WebUI pauses for approval, `onWaiting` posts the card.
    */
-  async fix(stuck: StuckRequest, owner: { requestId: number; userId: string; name: string; logChannelId?: string }, onWaiting: (c: Conversation, replies: Reply[]) => Promise<void>): Promise<FixOutcome | undefined> {
-    const c = this.open(`fix:${owner.requestId}`, { where: "fix", ownerId: owner.userId, ownerName: owner.name, admin: true, channelId: owner.logChannelId, requestId: owner.requestId });
+  async fix(
+    stuck: StuckRequest | { label: string; text: string },
+    owner: { requestId?: number; key?: string; userId: string; name: string; logChannelId?: string },
+    onWaiting: (c: Conversation, replies: Reply[]) => Promise<void>,
+  ): Promise<FixOutcome | undefined> {
+    const c = this.open(owner.key ?? `fix:${owner.requestId}`, { where: "fix", ownerId: owner.userId, ownerName: owner.name, admin: true, channelId: owner.logChannelId, requestId: owner.requestId });
+    const text = "text" in stuck ? stuck.text : fixRequestText(stuck);
     let r: TurnResult;
     try {
-      r = await this.queue(c, undefined, () => this.runTurn(c, fixRequestText(stuck), undefined, stuck.label));
+      r = await this.queue(c, undefined, () => this.runTurn(c, text, undefined, stuck.label));
     } catch (err) {
       log.warn(`ai: couldn't run a fix for ${stuck.label}: ${(err as Error).message}`);
       this.forget(c.id);

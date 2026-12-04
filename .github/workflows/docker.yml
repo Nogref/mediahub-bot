@@ -70,13 +70,23 @@ jobs:
 
       - name: Smoke test the image
         run: |
-          # Native modules load, privilege drop works, and the bot refuses to start without config.
+          # Native modules load, privilege drop works, and with no settings at all the bot
+          # starts without Discord and answers /healthz.
           docker run --rm --entrypoint node mediahub-bot:ci -e "require('better-sqlite3'); console.log('better-sqlite3 ok')"
           docker run --rm mediahub-bot:ci sh -c 'id -u; id -g' | tee ids.txt
           grep -qx 99 ids.txt
-          out=$(docker run --rm mediahub-bot:ci 2>&1 || true)
-          echo "$out"
-          echo "$out" | grep -q "Missing required environment variable"
+          docker run -d --name smoke -p 8787:8787 mediahub-bot:ci
+          ok=""
+          for i in $(seq 1 30); do
+            if curl -fs http://127.0.0.1:8787/healthz > health.json; then ok=1; break; fi
+            sleep 1
+          done
+          docker logs smoke 2>&1 | tee boot.log
+          docker rm -f smoke
+          cat health.json || true
+          test -n "$ok"
+          grep -q '"discord":"off"' health.json
+          grep -q "running without Discord" boot.log
 
       - name: Push
         uses: docker/build-push-action@v6

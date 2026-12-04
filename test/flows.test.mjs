@@ -73,7 +73,8 @@ test("command set: everything registers, gates set, admin-only commands hidden f
   const { registry } = setup();
   const usages = registry.help.map((h) => h.usage).sort();
   assert.deepEqual(usages, [
-    "/admin aurral link", "/admin plex linked", "/admin plex unlink",
+    "/admin aurral link", "/admin auto approvals", "/admin auto off", "/admin auto on", "/admin auto run", "/admin auto status",
+    "/admin plex linked", "/admin plex unlink",
     "/admin redownloads approvals", "/admin redownloads ban", "/admin redownloads history", "/admin redownloads overview",
     "/admin redownloads pause", "/admin redownloads plexcheck", "/admin redownloads resume", "/admin redownloads unban",
     "/admin suggestions review", "/admin suggestions top",
@@ -288,7 +289,7 @@ test("status board: posts once, reuses it after restart, reposts if deleted, ski
   const { client, cfg } = first;
   const run = async (inst) => {
     const board = inst.modules.find((m) => m.name === "status-board");
-    await board.start();
+    await board.startCore();
     await sleep(1100); // ~5 more ticks with nothing changing
     board.stop();
   };

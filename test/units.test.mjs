@@ -215,6 +215,40 @@ test("config: a pasted NAME=value line is read as just the value", async () => {
 });
 
 
+test("config: Discord is optional; email, ntfy, alert levels and automations are read", async () => {
+  const { loadConfig } = await import("../dist/config.js");
+  const keep = { ...process.env };
+  const set = (vars) => {
+    for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
+    for (const k of ["DISCORD_TOKEN", "GUILD_ID"]) delete process.env[k];
+    Object.assign(process.env, { DATA_DIR: "/tmp/nonexistent-cfg" }, vars);
+  };
+  try {
+    set({});
+    const bare = loadConfig();
+    assert.equal(bare.discordToken, undefined);
+    assert.equal(bare.guildId, "website");
+    assert.equal(bare.email, undefined);
+    assert.equal(bare.ntfy, undefined);
+    assert.deepEqual(bare.alerts, { emailLevel: "info", pushLevel: "warn", digestMinutes: 5 });
+    assert.equal(bare.auto.queueDoctor, true);
+    assert.deepEqual(bare.auto.languages, ["English"]);
+    // A token without a server is a mistake worth stopping for.
+    set({ DISCORD_TOKEN: "t" });
+    assert.throws(() => loadConfig(), /GUILD_ID is missing/);
+    set({ SMTP_HOST: "smtp.example.com", SMTP_PORT: "465", SMTP_USER: "bot@example.com", SMTP_PASSWORD: "pw", ADMIN_EMAIL: "a@x.com, b@x.com", NTFY_TOPIC: "adm", ALERT_PUSH_LEVEL: "errors", AUTO_QUEUE_DOCTOR: "false", AUTO_GOOD_LANGUAGES: "English, Spanish" });
+    const c = loadConfig();
+    assert.deepEqual(c.email, { host: "smtp.example.com", port: 465, secure: true, user: "bot@example.com", password: "pw", from: "bot@example.com", adminTo: ["a@x.com", "b@x.com"] });
+    assert.deepEqual(c.ntfy, { url: "https://ntfy.sh", topic: "adm", token: undefined });
+    assert.equal(c.alerts.pushLevel, "error");
+    assert.equal(c.auto.queueDoctor, false);
+    assert.deepEqual(c.auto.languages, ["English", "Spanish"]);
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
+    Object.assign(process.env, keep);
+  }
+});
+
 test("people: website people are named, never @mentioned, pinged or DMed", async () => {
   const { mention, pingable, isWebUser, setWebNames } = await import("../dist/core/people.js");
   const { dm } = await import("../dist/core/discord.js");

@@ -51,7 +51,9 @@ import type { Registry } from "../core/registry.js";
 import type { Payload, PostHandle } from "../ai/virtual.js";
 import { askPrompts } from "../ai/pointer.js";
 import type { Reply } from "../ai/format.js";
-import { parseFix, type Asker } from "../ai/prompt.js";
+import { fixQueueText, parseFix, type Asker } from "../ai/prompt.js";
+import { websiteGuild } from "../ai/webMember.js";
+import { getOutbox } from "../notify/outbox.js";
 
 const SWEEP_MS = 60_000;
 const NO_PINGS = { parse: [] as const };
@@ -150,7 +152,9 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
     const ai = cfg.ai;
     const owui = services.openwebui ?? new OpenWebUIClient(ai);
     const rstore = new RedownloadStore(store);
-    const guild = () => client.guilds.cache.get(cfg.guildId);
+    // Without Discord, website people still run the bot's commands, in a stand-in server.
+    const standIn = cfg.discordToken ? undefined : websiteGuild(cfg.guildId, cfg.serverName ?? "MediaHub");
+    const guild = () => client.guilds.cache.get(cfg.guildId) ?? standIn;
     const hinted = new Set<string>();
     let sweeper: NodeJS.Timeout | undefined;
     let canReadThreads = true;
@@ -162,14 +166,24 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       store,
       owui,
       help: getHelp,
-      serverName: () => guild()?.name ?? "our server",
+      serverName: () => cfg.serverName ?? guild()?.name ?? "our server",
       modelTools: () => modelTools,
       onTurn: (c, r, started) => void followRequests(c, r, started).catch((err) => log.debug(`ai: couldn't check for new requests: ${(err as Error).message}`)),
     });
     const toolsKey = botToolsKey(store, ai.botToolsKey);
     const adapters = buildAdapters(cfg);
     const library = services.plex ? new LibraryIndex(services.plex) : undefined;
-    const links = new WebLinks(store);
+    const links = new WebLinks(store, cfg.discordToken ? "linked" : "everyone");
+    // Email addresses and names for email / push: website people's own, and linked members'.
+    getOutbox()?.setContacts((id) => {
+      if (isWebUser(id)) {
+        const p = links.person(id.slice(WEB_PREFIX.length));
+        return p && { name: p.name, email: p.email };
+      }
+      const linked = links.forDiscord(id).map((l) => links.person(l.owuiId)).find((p) => p?.email);
+      const name = guild()?.members.cache.get(id)?.displayName;
+      return { name, email: linked?.email };
+    });
     // Website people are named in Discord messages (admin logs and the like) instead of @mentioned.
     setWebNames((id) => links.person(id.slice(WEB_PREFIX.length))?.name);
     const extra = [
@@ -307,6 +321,25 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
           );
         }
       : undefined;
+
+    // ---- the queue doctor's downloads it has no rule for → the AI's turn ------------
+
+    ctx.hooks.queueFixer =
+      ai.stallFixes && cfg.auto.aiFallback
+        ? async (q) => {
+            await refreshModelTools().catch(() => undefined);
+            const logChannelId = cfg.channels.redownloadLog ?? cfg.channels.admin;
+            return helper.fix(
+              { label: q.label, text: fixQueueText(q, Boolean(ai.botToolsUrl)) },
+              { key: `fixq:${q.app}:${q.release}`.slice(0, 200), userId: client.user?.id ?? "bot", name: "the queue doctor", logChannelId },
+              async (conv, replies) => {
+                const ch = logChannelId && cfg.discordToken ? await client.channels.fetch(logChannelId).catch(() => null) : null;
+                if (!ch?.isSendable()) return;
+                await channelOutlet(ch as SendableChannels).reply([{ content: `🔧 The queue doctor asked me about **${q.label}**:` }, ...replies]);
+              },
+            );
+          }
+        : undefined;
 
     // ---- conversations ------------------------------------------------------
 
@@ -575,9 +608,8 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       components: { ai: onButton, aiw: onCardButton },
       // Website accounts only matter once the bot's tools are on the website.
       subcommands: ai.botToolsUrl ? webAccountCommands({ owui, links }) : undefined,
-      start: () => {
-        canReadThreads = ctx.client.options.intents.has("MessageContent");
-        if (!canReadThreads) log.warn("ai: the Message Content intent is off, so in private threads members need to @mention the bot on each message. Turn it on in the Discord Developer Portal → Bot → Privileged Gateway Intents.");
+      // The website, the tools and the Plex index don't need Discord.
+      startCore: () => {
         void checkConnection();
         sweeper = setInterval(() => void sweep().catch(() => undefined), SWEEP_MS);
         const gone = cards.prune();
@@ -590,6 +622,10 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
             .then(() => log.info(`ai: indexed Plex for the helper: ${library.summary()} (${Math.round((Date.now() - t0) / 100) / 10}s)`))
             .catch((err) => log.warn(`ai: couldn't read the Plex library yet: ${(err as Error).message}. The helper will try again when asked.`));
         }
+      },
+      start: () => {
+        canReadThreads = ctx.client.options.intents.has("MessageContent");
+        if (!canReadThreads) log.warn("ai: the Message Content intent is off, so in private threads members need to @mention the bot on each message. Turn it on in the Discord Developer Portal → Bot → Privileged Gateway Intents.");
       },
       stop: () => {
         if (sweeper) clearInterval(sweeper);

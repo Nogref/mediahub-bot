@@ -98,7 +98,7 @@ export const aurralAccounts: ModuleFactory = ({ services, store, cfg, client }) 
     const sent = await dm(client, target.id, {
       content: self ? undefined : `${mention(i.user.id)} set you up with an Aurral account for the music library.`,
       embeds: [loginEmbed(created.username ?? username, password)],
-    });
+    }, { discordOnly: true }); // a password: never by email or push
     if (sent) {
       await i.editReply(self ? "📬 Done! I've sent your login in a DM." : `📬 Created \`${username}\` and sent the login to ${mention(target.id)} by DM.`);
     } else if (self) {

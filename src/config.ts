@@ -16,9 +16,15 @@ export interface KeyedServiceConfig extends ServiceConfig {
   apiKey: string;
 }
 
+export type AlertLevel = "info" | "ok" | "warn" | "error" | "action";
+
 export interface Config {
-  discordToken: string;
+  /** Optional: without it the bot runs for the website, email and phone push only. */
+  discordToken?: string;
+  /** The Discord server; "website" when the bot runs without Discord. */
   guildId: string;
+  /** What to call the server in emails and on the website (default: the Discord server's name). */
+  serverName?: string;
   adminRoleId?: string;
   /** Channels can also be set from Discord with /setup channels (stored in the DB, wins over env). */
   channels: { status?: string; notify?: string; admin?: string; music?: string; redownloadLog?: string; suggestions?: string };
@@ -69,10 +75,49 @@ export interface Config {
   };
   /** AI helper through Open WebUI (/ask, DMs, @mentions). Off unless OPENWEBUI_URL, _API_KEY and _MODEL are set. */
   ai?: AiConfig;
+  /** Email (SMTP) for admin alerts and people who'd rather get email. */
+  email?: EmailConfig;
+  /** ntfy phone push for admin alerts and people who subscribe to a topic. */
+  ntfy?: { url: string; topic?: string; token?: string };
+  /** Where admin alerts go besides Discord, and how often email is batched. */
+  alerts: { emailLevel: AlertLevel; pushLevel: AlertLevel; digestMinutes: number };
+  /** The bot's address as people's phones and browsers reach it (for approve links in email and push). */
+  publicUrl?: string;
+  auto: AutoConfig;
   /** plex.tv base URL (only overridden in tests). */
   plexTvUrl: string;
   /** Present in the requested env contract; no feature reads it yet (see README). */
   promoteSecret?: string;
+}
+
+export interface EmailConfig {
+  host: string;
+  port: number;
+  secure: boolean;
+  user?: string;
+  password?: string;
+  from: string;
+  /** Admin addresses (ADMIN_EMAIL, comma-separated). */
+  adminTo: string[];
+}
+
+/** The automations (each can also be switched with /admin auto). */
+export interface AutoConfig {
+  queueDoctor: boolean;
+  badFiles: boolean;
+  missingSearch: boolean;
+  healthWatch: boolean;
+  /** How long a download may sit without progress before the doctor steps in. */
+  stallHours: number;
+  /** Fixes per title per week before the doctor gives up and asks an admin. */
+  maxTries: number;
+  /** Ask the AI helper about queue problems the doctor has no rule for. */
+  aiFallback: boolean;
+  /** Audio a file may have besides the title's original language (names, e.g. English). */
+  languages: string[];
+  missingHours: number;
+  missingPerRun: number;
+  diskMinGb: number;
 }
 
 export interface AiConfig extends KeyedServiceConfig {
@@ -200,13 +245,13 @@ export function loadConfig(): Config {
   loadEnvFile();
   const discordToken = env("DISCORD_TOKEN");
   const guildId = env("GUILD_ID");
-  const missing = [!discordToken && "DISCORD_TOKEN", !guildId && "GUILD_ID"].filter(Boolean);
-  if (missing.length) {
+  if (discordToken && !guildId) {
     throw new Error(
-      `Missing required environment variable(s): ${missing.join(", ")}. Set them in the container settings, ` +
+      `GUILD_ID is missing: with DISCORD_TOKEN set, the bot needs the Discord server's ID. Set it in the container settings, ` +
         `or in bot.env in the data folder (/mnt/user/appdata/mediahub-bot/bot.env on Unraid). See .env.example.`,
     );
   }
+  if (!discordToken) log.info("config: no DISCORD_TOKEN, so running without Discord (website, email and phone push only).");
 
   const seerrBase = keyed("SEERR");
   const lidarrBase = keyed("LIDARR");
@@ -262,9 +307,38 @@ export function loadConfig(): Config {
         }
       : undefined;
 
+  const level = (name: string, fallback: AlertLevel): AlertLevel => {
+    const raw = env(name)?.toLowerCase();
+    if (!raw) return fallback;
+    const map: Record<string, AlertLevel> = { info: "info", all: "info", ok: "ok", warn: "warn", warning: "warn", error: "error", errors: "error", action: "action", approvals: "action" };
+    if (map[raw]) return map[raw]!;
+    log.warn(`config: ${name}="${raw}" isn't info, warn, error or action; using ${fallback}.`);
+    return fallback;
+  };
+  const smtpHost = env("SMTP_HOST");
+  const smtpPort = num("SMTP_PORT", 587, 1);
+  const smtpUser = env("SMTP_USER");
+  const smtpFrom = env("SMTP_FROM") ?? smtpUser;
+  if (smtpHost && !smtpFrom) log.warn("config: email needs SMTP_FROM (or SMTP_USER) for the sender address; email disabled.");
+  const email: EmailConfig | undefined =
+    smtpHost && smtpFrom
+      ? {
+          host: smtpHost,
+          port: smtpPort,
+          secure: bool("SMTP_SECURE", smtpPort === 465),
+          user: smtpUser,
+          password: env("SMTP_PASSWORD"),
+          from: smtpFrom,
+          adminTo: list("ADMIN_EMAIL"),
+        }
+      : undefined;
+  const ntfyTopic = env("NTFY_TOPIC");
+  const ntfyUrl = url("NTFY_URL") ?? (ntfyTopic ? "https://ntfy.sh" : undefined);
+
   const cfg: Config = {
-    discordToken: discordToken!,
-    guildId: guildId!,
+    discordToken,
+    guildId: guildId ?? "website",
+    serverName: env("SERVER_NAME"),
     adminRoleId: env("ADMIN_ROLE_ID"),
     channels: {
       status: env("STATUS_CHANNEL_ID"),
@@ -347,6 +421,27 @@ export function loadConfig(): Config {
       attemptTimeoutHours: num("REDOWNLOAD_ATTEMPT_TIMEOUT_HOURS", 24, 1),
     },
     ai,
+    email,
+    ntfy: ntfyUrl ? { url: ntfyUrl, topic: ntfyTopic, token: env("NTFY_TOKEN") } : undefined,
+    alerts: {
+      emailLevel: level("ALERT_EMAIL_LEVEL", "info"),
+      pushLevel: level("ALERT_PUSH_LEVEL", "warn"),
+      digestMinutes: num("ALERT_DIGEST_MINUTES", 5, 0),
+    },
+    publicUrl: url("BOT_PUBLIC_URL"),
+    auto: {
+      queueDoctor: bool("AUTO_QUEUE_DOCTOR", true),
+      badFiles: bool("AUTO_BAD_FILES", true),
+      missingSearch: bool("AUTO_MISSING_SEARCH", true),
+      healthWatch: bool("AUTO_HEALTH_WATCH", true),
+      stallHours: num("AUTO_STALL_HOURS", 6, 1),
+      maxTries: num("AUTO_MAX_TRIES", 3, 1),
+      aiFallback: bool("AUTO_AI_FALLBACK", true),
+      languages: env("AUTO_GOOD_LANGUAGES") === undefined ? ["English"] : list("AUTO_GOOD_LANGUAGES"),
+      missingHours: num("AUTO_MISSING_HOURS", 6, 1),
+      missingPerRun: num("AUTO_MISSING_PER_RUN", 25, 1),
+      diskMinGb: num("AUTO_DISK_MIN_GB", 50, 0),
+    },
     plexTvUrl: url("PLEX_TV_URL") ?? "https://plex.tv",
     promoteSecret: env("PROMOTE_SECRET"),
   };

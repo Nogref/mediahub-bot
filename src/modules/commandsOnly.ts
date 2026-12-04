@@ -96,6 +96,7 @@ export const commandsOnly: ModuleFactory = ({ cfg, store, client }) => {
         (cfg.ai && client.user
           ? `\n\n🤖 Rather just ask in plain words? Use \`/ask\`, reply to me here, or start your message with <@${client.user.id}> and I'll answer in a private thread.`
           : ""),
+      { discordOnly: true },
     );
     if (sent || noted.has(userId)) return;
     noted.set(userId, true);

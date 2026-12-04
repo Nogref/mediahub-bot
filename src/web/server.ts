@@ -15,7 +15,7 @@ export function startServer(port: number, modules: BotModule[], client: Client, 
   app.get("/healthz", (_req, res) => {
     res.status(200).json({
       ok: true,
-      discord: client.isReady() ? "connected" : "connecting",
+      discord: client.isReady() ? "connected" : client.token === null ? "off" : "connecting",
       bot: client.isReady() ? client.user?.tag : undefined,
       ...extra(),
     });

@@ -17,10 +17,11 @@ const REPO = process.env.GITHUB_REPO ?? "mediahub-bot";
 const image = `ghcr.io/${OWNER.toLowerCase()}/${REPO}:latest`;
 const raw = `https://raw.githubusercontent.com/${OWNER}/${REPO}/main`;
 
-const REQUIRED = new Set(["DISCORD_TOKEN", "GUILD_ID"]);
+// Nothing is strictly required: without DISCORD_TOKEN the bot runs for the website, email and push.
+const REQUIRED = new Set([]);
 const SKIP = new Set(["DATA_DIR"]); // fixed to the /data path mapping below
 // Shown by default; everything else sits behind Unraid's "Show more settings".
-const ALWAYS = /^(DISCORD_TOKEN|GUILD_ID|ADMIN_ROLE_ID|INVITER_ROLE_ID|[A-Z_]+_CHANNEL_ID|WEBHOOK_SECRET|[A-Z]+_URL|[A-Z]+_API_KEY|PLEX_TOKEN|OPENWEBUI_MODEL|AI_[A-Z]+_TOOL_IDS|AI_BOT_TOOLS_URL)$/;
+const ALWAYS = /^(DISCORD_TOKEN|GUILD_ID|ADMIN_ROLE_ID|INVITER_ROLE_ID|[A-Z_]+_CHANNEL_ID|WEBHOOK_SECRET|[A-Z]+_URL|[A-Z]+_API_KEY|PLEX_TOKEN|OPENWEBUI_MODEL|AI_[A-Z]+_TOOL_IDS|AI_BOT_TOOLS_URL|SMTP_(HOST|USER|PASSWORD|FROM)|ADMIN_EMAIL|NTFY_TOPIC|BOT_PUBLIC_URL)$/;
 const MASK = /(TOKEN|KEY|SECRET|PASSWORD)$/;
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -63,7 +64,7 @@ const xml = `<?xml version="1.0"?>
   <Privileged>false</Privileged>
   <Support>https://github.com/${OWNER}/${REPO}/issues</Support>
   <Project>https://github.com/${OWNER}/${REPO}</Project>
-  <Overview>Discord bot for a Plex + Seerr + Radarr/Sonarr + Tautulli + Lidarr/Aurral + Wizarr stack: requests with live DM trackers, redownloads and missing episodes, a live status board, Wizarr invites and optional new-content announcements. To reach other containers by name (http://lidarr:8686), set Network Type to the same custom network they use; on plain bridge, use http://YOUR-UNRAID-IP:PORT addresses instead.</Overview>
+  <Overview>A media-server helper for a Plex + Seerr + Radarr/Sonarr + Tautulli + Lidarr/Aurral + Wizarr stack, on Discord, the Open WebUI website, email and phone push (ntfy): requests with live trackers, redownloads and missing episodes, automations that fix stuck downloads, flag bad files, fill missing episodes and watch the apps' health, a live status board, Wizarr invites and optional new-content announcements. Discord is optional. To reach other containers by name (http://lidarr:8686), set Network Type to the same custom network they use; on plain bridge, use http://YOUR-UNRAID-IP:PORT addresses instead.</Overview>
   <Category>MediaServer:Other Tools:</Category>
   <WebUI/>
   <TemplateURL>${raw}/unraid/my-mediahub-bot.xml</TemplateURL>
@@ -73,7 +74,7 @@ const xml = `<?xml version="1.0"?>
   <CPUset/>
   <DonateText/>
   <DonateLink/>
-  <Requires>A Discord bot token (see the project README). Every media service is optional.</Requires>
+  <Requires>Nothing beyond the services you use: a Discord bot token for the Discord side, Open WebUI for the website, SMTP and/or ntfy for email and push (see the project README). Every service is optional.</Requires>
   <Config Name="Appdata" Target="/data" Default="/mnt/user/appdata/mediahub-bot" Mode="rw" Description="Small SQLite state: status-board message, request history, invite nicknames." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/mediahub-bot</Config>
   <Config Name="Webhook port" Target="8787" Default="8787" Mode="tcp" Description="Where Seerr/Tautulli/*arr/Aurral post webhooks (POST /webhook/&lt;service&gt;)." Type="Port" Display="always" Required="false" Mask="false">8787</Config>
 ${configs.join("\n")}

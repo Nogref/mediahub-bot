@@ -24,6 +24,8 @@ import { stats } from "./stats.js";
 import { suggestions } from "./suggestions.js";
 import { statusBoard } from "./statusBoard.js";
 import { webhooks } from "./webhooks.js";
+import { notifySettings } from "./notifySettings.js";
+import { automations } from "./automations.js";
 
 export const moduleFactories: ModuleFactory[] = [
   mediaRequests, // /request movie|series        → Seerr
@@ -47,6 +49,8 @@ export const moduleFactories: ModuleFactory[] = [
   random, //        /random movie                → Plex
   posts, //         /setup welcome|plezy|edit|reset, /plezy
   pings, //         /pings, /setup pings, ping-settings buttons
+  notifySettings, // /notify (Discord, email, phone push) · /admin alerts
+  automations, //   queue doctor, bad-file check, missing search, health watch · /admin auto
   settings, //      /setup channels|links|show
   // /help is added in src/index.ts because it lists everything above.
 ];

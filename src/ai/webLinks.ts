@@ -39,7 +39,11 @@ export interface WebPerson {
 }
 
 export class WebLinks {
-  constructor(private readonly store: Store) {}
+  /** `defaultWho`: who's let in before an admin chooses (everyone, when the bot runs without Discord). */
+  constructor(
+    private readonly store: Store,
+    private readonly defaultWho: WebAccess["who"] = "linked",
+  ) {}
 
   private all(): Record<string, WebLink> {
     return this.store.kvGet<Record<string, WebLink>>(KV) ?? {};
@@ -64,7 +68,7 @@ export class WebLinks {
   // ---- website accounts without Discord ------------------------------------------------
 
   access(): WebAccess {
-    return this.store.kvGet<WebAccess>(ACCESS_KV) ?? { who: "linked" };
+    return this.store.kvGet<WebAccess>(ACCESS_KV) ?? { who: this.defaultWho };
   }
 
   setAccess(a: WebAccess) {

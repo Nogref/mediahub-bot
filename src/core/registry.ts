@@ -155,7 +155,7 @@ export class Registry {
    * commands of disabled modules disappear automatically.
    */
   async register(client: Client<true>): Promise<void> {
-    const rest = new REST().setToken(this.cfg.discordToken);
+    const rest = new REST().setToken(this.cfg.discordToken!);
     const guildName = client.guilds.cache.get(this.cfg.guildId)?.name ?? this.cfg.guildId;
     try {
       const res = (await rest.put(Routes.applicationGuildCommands(client.application.id, this.cfg.guildId), { body: this.json })) as unknown[];

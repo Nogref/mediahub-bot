@@ -359,6 +359,7 @@ test("a model made in Open WebUI: its attached tools are used unless AI_*_TOOL_I
   owui.state.modelTools["plex-assistant"] = ["server:mcp:radarr", "server:mcp:seerr"];
   // Nothing set: everyone gets the model's own tools.
   let env = setup({ ai: { model: "plex-assistant", memberTools: [], adminTools: [], fixTools: [] } });
+  env.mod.startCore();
   env.mod.start();
   env.mod.stop();
   await until(() => env.mod.helper.toolsFor({ where: "dm", admin: false }).length);
@@ -372,6 +373,7 @@ test("a model made in Open WebUI: its attached tools are used unless AI_*_TOOL_I
   // Safer copies for members; admins keep the model's set.
   owui.state.completions.length = 0;
   env = setup({ ai: { model: "plex-assistant", memberTools: ["server:mcp:radarr-safe"], adminTools: [], fixTools: [] } });
+  env.mod.startCore();
   env.mod.start();
   env.mod.stop();
   await until(() => env.mod.helper.toolsFor({ where: "dm", admin: true }).length === 2);
@@ -383,6 +385,7 @@ test("a model made in Open WebUI: its attached tools are used unless AI_*_TOOL_I
 
   // A plain base model has no attached tools: only the lists count.
   env = setup({ ai: { memberTools: [], adminTools: [], fixTools: [] } });
+  env.mod.startCore();
   env.mod.start();
   env.mod.stop();
   await new Promise((r) => setTimeout(r, 100));

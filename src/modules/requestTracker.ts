@@ -193,7 +193,7 @@ export const requestTracker: ModuleFactory = (ctx) => {
     trackAiRequest,
     name: "request-tracker",
     components: { rqt: onTracker },
-    start: () => {
+    startCore: () => {
       engine.start();
       const n = tstore.active().length;
       if (n) log.info(`requests: watching ${n} request(s)`);

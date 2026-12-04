@@ -23,6 +23,7 @@ import type { Access, Gate } from "./access.js";
 import type { RoleDirectory } from "./roles.js";
 import type { TrackedRequest } from "./db.js";
 import type { RqTracker } from "../requests/store.js";
+import type { QueueFix } from "../auto/queueDoctor.js";
 
 export interface AppContext {
   cfg: Config;
@@ -50,6 +51,8 @@ export interface Hooks {
   stallFixer?: (r: TrackedRequest, t: RqTracker) => Promise<FixOutcome | undefined>;
   /** Someone is watching this request's tracker on the website: check it soon (throttled). */
   refreshTracker?: (requestId: number) => void;
+  /** The AI helper: have a go at a stuck download the queue doctor has no rule for. */
+  queueFixer?: (q: QueueFix) => Promise<FixOutcome | undefined>;
 }
 
 interface CommandBase {
@@ -91,7 +94,13 @@ export interface BotModule {
   modals?: Record<string, (i: ModalSubmitInteraction) => Promise<void>>;
   /** Express routes mounted on the webhook server. */
   routes?(router: Router): void;
-  /** Called once the Discord client is ready. */
+  /**
+   * Called once at startup for what doesn't need Discord (trackers, automations,
+   * the website): straight away without Discord, else when Discord is ready (or
+   * after two minutes if it isn't, so Discord being down never stops them).
+   */
+  startCore?(): Promise<void> | void;
+  /** Called once the Discord client is ready (after startCore). Never runs without Discord. */
   start?(): Promise<void> | void;
   stop?(): Promise<void> | void;
 }

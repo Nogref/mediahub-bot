@@ -9,6 +9,8 @@ import type { Store, TrackedRequest } from "../core/db.js";
 import type { FixOutcome } from "../core/module.js";
 import { dm } from "../core/discord.js";
 import { log } from "../core/logger.js";
+import { alertAdmins } from "../notify/outbox.js";
+import { claim, claimedBy, release } from "../auto/runner.js";
 import { snapshot, type ProgressDeps, type Snapshot } from "./progress.js";
 import { requestLabel, signature, trackerPayload } from "./render.js";
 import { RQ_FINAL, type RequestTrackerStore, type RqTracker } from "./store.js";
@@ -270,7 +272,8 @@ export class RequestEngine {
     return this.d.cfg.channels.redownloadLog ?? this.d.cfg.channels.admin;
   }
 
-  private async postLog(text: string) {
+  private async postLog(text: string, title = "A request needs a look") {
+    alertAdmins({ level: "warn", title, text, source: "request tracker" });
     const id = this.logChannel();
     if (!id) return;
     const ch = await this.d.client.channels.fetch(id).catch(() => null);
@@ -282,10 +285,17 @@ export class RequestEngine {
   }
 
   private async stalled(r: TrackedRequest, t: RqTracker) {
+    // The queue doctor just fixed its download: give that a day to work first.
+    if (claimedBy(this.titleKey(r)) === "queue doctor") {
+      log.info(`requests: ${r.title} looked stuck, but the queue doctor just fixed its download; waiting`);
+      this.restartClock(t);
+      return;
+    }
     // The AI helper gets one go first (in the background: it can take minutes).
     if (this.d.fixer && !t.aiFix) {
       t.aiFix = { at: Date.now(), running: true };
-      void this.runFix(r.id, { ...t });
+      claim(this.titleKey(r), "ai fixer", 60 * 60_000);
+      void this.runFix(r.id, { ...t }).finally(() => release(this.titleKey(r), "ai fixer"));
       return;
     }
     await this.alertStalled(r, t);
@@ -342,6 +352,11 @@ export class RequestEngine {
     });
   }
 
+  /** The key the queue doctor uses for this title (see auto/runner.ts claims). */
+  private titleKey(r: TrackedRequest) {
+    return r.kind === "movie" && r.tmdbId ? `movie:${r.tmdbId}` : r.kind === "tv" && r.tvdbId ? `tv:${r.tvdbId}` : undefined;
+  }
+
   private restartClock(t: RqTracker) {
     t.stalledAt = undefined;
     t.lastActivityAt = Date.now();
@@ -356,6 +371,7 @@ export class RequestEngine {
       await this.say(r, `⚠️ The download of **${label}** has been stuck for a day. I've let the admins know, and I'll keep watching.`);
       await this.postLog(
         `⚠️ ${mention(r.discordUserId)}'s request for **${label}** has been stuck at ${t.progress ?? 0}% for 24 hours. Check ${this.app(r)} → Activity and the download client.${ai}`,
+        `Stuck download: ${label}`,
       );
       return;
     }
@@ -368,6 +384,7 @@ export class RequestEngine {
     );
     await this.postLog(
       `🔎 ${mention(r.discordUserId)} asked for **${label}**${tv} ${Math.round((Date.now() - r.createdAt) / DAY) || 1} day(s) ago and nothing has downloaded in the last 24 hours. Check ${this.app(r)} → Wanted / Activity, or grab it manually.${ai}`,
+      `Nothing found yet: ${label}`,
     );
   }
 
@@ -391,7 +408,7 @@ export class RequestEngine {
           ? `⌛ Some of ${label} is on Plex, but the rest still hasn't turned up, so I've stopped watching for it. The admins know about it.`
           : `⌛ ${label} still hasn't turned up, so I've stopped watching for it. The admins know about it.`,
       );
-      await this.postLog(`⌛ Stopped tracking **${requestLabel(r)}** for ${mention(r.discordUserId)} after ${this.d.cfg.notify.trackDays} days; it never downloaded. Check ${this.app(r)}.`);
+      await this.postLog(`⌛ Stopped tracking **${requestLabel(r)}** for ${mention(r.discordUserId)} after ${this.d.cfg.notify.trackDays} days; it never downloaded. Check ${this.app(r)}.`, `Gave up on: ${requestLabel(r)}`);
     }
   }
 

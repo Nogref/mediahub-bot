@@ -70,17 +70,41 @@ export const DiscordCodes = {
   MissingPermissions: 50013,
 } as const;
 
-/** Sends a DM; returns false (never throws) when the member has DMs closed or can't be reached. */
-export async function dm(client: Client, userId: string, payload: MessageCreateOptions | string): Promise<boolean> {
-  if (isWebUser(userId)) return false; // website people have no Discord DMs
-  try {
-    const user = await client.users.fetch(userId);
-    await user.send(payload);
-    return true;
-  } catch (err) {
-    log.info(`discord: couldn't DM ${userId}: ${(err as Error).message}`);
-    return false;
+/** Where personal updates can go besides Discord (the outbox: email and phone push). */
+export interface PersonalRelay {
+  plan(userId: string): { discord: boolean; other: boolean };
+  send(userId: string, payload: MessageCreateOptions | string, fallback: boolean): Promise<boolean>;
+}
+let relay: PersonalRelay | undefined;
+export function setPersonalRelay(r: PersonalRelay | undefined) {
+  relay = r;
+}
+
+/**
+ * Sends someone a personal update: a Discord DM, and/or email and phone push
+ * if that's how they want them (/notify), or if Discord can't reach them (DMs
+ * closed, a website-only person, or the bot running without Discord).
+ * Returns false (never throws) when nothing reached them.
+ * `discordOnly`: never leaves Discord (logins and other secrets).
+ */
+export async function dm(client: Client, userId: string, payload: MessageCreateOptions | string, opts: { discordOnly?: boolean } = {}): Promise<boolean> {
+  const r = opts.discordOnly ? undefined : relay;
+  const plan = r?.plan(userId) ?? { discord: true, other: false };
+  let sent = false;
+  if (plan.discord && !isWebUser(userId) && client.token !== null) {
+    try {
+      const user = await client.users.fetch(userId);
+      await user.send(payload);
+      sent = true;
+    } catch (err) {
+      log.info(`discord: couldn't DM ${userId}: ${(err as Error).message}`);
+    }
   }
+  if (r && (plan.other || !sent)) {
+    const other = await r.send(userId, payload, !sent).catch((err) => (log.warn(`notify: couldn't reach ${userId} outside Discord: ${(err as Error).message}`), false));
+    sent = other || sent;
+  }
+  return sent;
 }
 
 export function truncate(s: string | undefined, max: number): string {

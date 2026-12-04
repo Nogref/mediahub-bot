@@ -32,8 +32,8 @@ import { CARD_APP_MIME, CARD_CSP, CARD_URI, cardAppHtml } from "./cardApp.js";
 import { websiteMember } from "./webMember.js";
 import { isWebUser, WEB_PREFIX } from "../core/people.js";
 
-/** Discord-only commands, not offered to people who only use the website. */
-const DISCORD_ONLY = /^(pings|plex)( |$)/;
+/** Discord-only commands (their pings and Plex link, Discord channel setup), not offered to people who only use the website. */
+const DISCORD_ONLY = /^(pings|plex|setup)( |$)/;
 
 /** Where a tool result lists the cards it showed, for the card app. */
 export const CARDS_META = "mediahub/cards";
@@ -328,7 +328,7 @@ export class BotTools {
       }
       const spec = registry?.specs.find((s) => toolName(s.key) === name);
       if (!spec || BLOCKED.test(spec.key)) return fail(`There's no bot command called ${name}.`);
-      if (isWebUser(conv.ownerId) && DISCORD_ONLY.test(spec.key)) return fail(`/${spec.key} is about their Discord account, and they only use the website.`);
+      if (isWebUser(conv.ownerId) && DISCORD_ONLY.test(spec.key)) return fail(`/${spec.key} is about Discord (their account there, or the Discord server), and they only use the website.`);
       if (!this.allowed(member, spec)) return fail(`They can't use /${spec.key} (it's for ${spec.gate === "admin" ? "admins" : "inviters"}).`);
       const users = new Map<string, User>();
       for (const o of spec.options as unknown as Array<{ name: string; type: number }>) {
@@ -508,7 +508,7 @@ export class BotTools {
       intro,
       '- "Do we have X?" / "is X on Plex?": find_title and library_search check Plex\'s own library and mark what\'s there with ✅ on Plex. Never say something isn\'t on Plex until library_search with a shorter or differently spelled title (no "The", no year, no subtitle) also finds nothing. If there\'s a close match (another year, a sequel, the US version), name it instead of saying no.',
       "- Anything about one title: find_title gives its ref (movie/438631, show/1399); title_status with the ref shows Plex (season by season for shows), requests, downloads and a Diagnosis with Next steps. Follow the Next steps, then run title_status again to check before you answer.",
-      "- Buffering or bad quality while watching: playback_check while it's playing. \"What should I watch?\": what_to_watch. A whole series of films: request_collection. Subtitle trouble: subtitles.",
+      "- Buffering or bad quality while watching: playback_check while it's playing. \"What should I watch?\": what_to_watch. A whole series of films: request_collection. Subtitle trouble: subtitles. Updates by email or phone push: notify.",
       "- Ask for new titles with request_movie or request_series (they show the request card); never add titles to Radarr or Sonarr another way. Already requested by someone else? Requesting it again gives them their own live tracker (🔔 Notify me) instead of asking twice.",
     ];
     if (conv) {
@@ -520,6 +520,7 @@ export class BotTools {
             : `- You're talking with ${member.displayName} on the website. Their account is linked to their Discord account, so commands run as them${this.isAdmin(member) ? " (they're an admin)" : ""}.`,
           "- What a command shows appears in the chat as a card with working buttons, and a request's card turns into its live tracker. Don't repeat what a card says: add a short line at most. Press a button for them with press_button only if they already said which one; otherwise let them tap it.",
         );
+        if (this.isAdmin(member)) lines.push("- As an admin: admin_auto_status shows the automations (stuck downloads, bad files, missing episodes, health), admin_auto_run runs one now, and admin_auto_approvals has bad files waiting for their OK to replace.");
       } else lines.push("- This website account can only look things up for now. To request or fix things, the server's admin has to let it in (they'll know how).");
     }
     return lines.join("\n");

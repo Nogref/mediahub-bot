@@ -89,6 +89,7 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
           { cmds: ["/stats"], text: "How big the library is, and other fun numbers" },
           { cmds: ["/plezy"], text: "The better Plex app, and how to get it" },
           { cmds: ["/pings"], text: "Choose what the bot @-pings you about" },
+          { cmds: ["/notify"], text: "Get your updates by email or phone push instead of (or as well as) Discord" },
           // Only worth mentioning when redownloads need it.
           { cmds: ["/plex"], text: "Link your Plex account (needed for redownloads)", hidden: !loadSettings(store).requirePlex },
         ],
@@ -111,6 +112,8 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
           { cmds: ["/admin suggestions top"], display: "`/admin suggestions …`", covers: ["/admin suggestions "], text: "Most-liked ideas, and review-before-posting" },
           { cmds: ["/admin aurral link"], display: "`/admin aurral link`", text: "Connect an existing music account to a member" },
           { cmds: ["/admin web linked"], display: "`/admin web …`", covers: ["/admin web "], text: "Who can use the AI on the website: link accounts, or let them in without Discord" },
+          { cmds: ["/admin auto status"], display: "`/admin auto …`", covers: ["/admin auto "], text: "The automations (stuck downloads, bad files, missing episodes, health), and bad files waiting for your OK" },
+          { cmds: ["/admin alerts"], text: "Where admin alerts go (Discord, email, phone push), with a test" },
         ],
       },
     ];

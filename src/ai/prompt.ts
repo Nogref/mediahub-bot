@@ -70,6 +70,8 @@ export function systemPrompt(o: { server: string; asker: Asker; where: Where; he
           "- \"What should I watch?\": what_to_watch with their mood, genre, time limit, movie or show, or a title they liked.",
           "- A whole series of films (\"all the Harry Potter movies\"): request_collection.",
           "- Subtitles missing, in the wrong language, bad or out of sync: subtitles (title, problem; for shows the season and episode too).",
+          "- Want updates by email or on their phone (instead of, or as well as, Discord DMs)? notify (send_to email / push / all; push_topic \"new\" makes them a private ntfy topic).",
+          "- For admins only: the automations fix stuck downloads, flag bad files, search for missing episodes and watch the apps' health. admin_auto_status shows them; admin_auto_run runs one now; bad files waiting for an OK to replace are in admin_auto_approvals.",
           "- Tell them what you found and did in a sentence or two; don't paste tool output.",
         ]
       : []),
@@ -137,6 +139,16 @@ export function fixRequestText(r: StuckRequest): string {
     ...(r.ref ? [`Its ref for title_status and the other title tools: ${r.ref}`] : []),
     r.kind === "movie" ? "Movies are in Radarr." : r.kind === "tv" ? "Shows are in Sonarr." : "Albums are in Lidarr.",
     "Look into it and try to get it moving: is it monitored, is it in the queue and what does the queue item say, what does the history show. Then do what makes sense: start a search, remove a stuck or failed download from the queue (blocklisting that release) and search again, or grab a suitable release from an interactive search.",
+  ].join("\n");
+}
+
+/** The queue doctor found a download it has no rule for. */
+export function fixQueueText(q: { app: string; label: string; reason: string; release: string; kind: "movie" | "tv"; tmdbId?: number; tvdbId?: number }, botTools: boolean): string {
+  const ids = [q.tmdbId && `TMDB ${q.tmdbId}`, q.tvdbId && `TVDB ${q.tvdbId}`].filter(Boolean).join(", ");
+  return [
+    `A download in ${q.app}'s queue is stuck: **${q.label}**${ids ? ` (${ids})` : ""}, release "${q.release}". The problem: ${q.reason}.`,
+    ...(botTools && q.tmdbId ? [`Its ref for title_status and the other title tools: ${q.kind === "movie" ? "movie" : "show"}/${q.tmdbId}`] : []),
+    `Look at the queue item and the history in ${q.app}, then do what makes sense to get the title onto Plex: remove the stuck download from the queue (blocklisting that release) and search again, or grab a suitable release from an interactive search.`,
   ].join("\n");
 }
 

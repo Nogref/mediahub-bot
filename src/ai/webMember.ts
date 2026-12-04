@@ -54,3 +54,32 @@ export function websiteMember(guild: Guild, id: string, p: { name: string; admin
   };
   return member as unknown as GuildMember;
 }
+
+/**
+ * A stand-in Discord server for when the bot runs without Discord: just enough
+ * for the bot's commands to run for website people (no channels, roles or members).
+ */
+export function websiteGuild(id: string, name: string): Guild {
+  const empty = () => {
+    const m = new Map();
+    return Object.assign(m, { find: () => undefined, filter: () => new Map(), some: () => false, map: () => [], first: () => undefined });
+  };
+  const nothing = async () => {
+    throw new Error("The bot is running without Discord.");
+  };
+  const guild = {
+    id,
+    name,
+    available: true,
+    memberCount: 0,
+    ownerId: "",
+    iconURL: () => null,
+    members: { cache: empty(), fetch: nothing, me: null },
+    channels: { cache: empty(), fetch: async () => null, create: nothing },
+    roles: { cache: empty(), fetch: async () => null, everyone: { id, name: "@everyone" }, create: nothing },
+    emojis: { cache: empty() },
+    invites: { fetch: nothing, create: nothing },
+    toString: () => name,
+  };
+  return guild as unknown as Guild;
+}

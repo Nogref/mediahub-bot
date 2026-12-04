@@ -72,6 +72,7 @@ async function setup({ arrApps = false } = {}) {
   await new Promise((r) => (server.listening ? r() : server.once("listening", r)));
   cfg.ai.botToolsUrl = `http://127.0.0.1:${server.address().port}`;
   const ai = modules.find((m) => m.name === "ai-helper");
+  ai.startCore();
   ai.start();
   ai.stop();
   await until(() => owui.state.toolServers.length && owui.state.mcpCalls.some((c) => c.method === "tools/list"));

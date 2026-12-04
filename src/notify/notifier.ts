@@ -11,6 +11,7 @@ import type { OptCategory, RoleDirectory } from "../core/roles.js";
 import { TtlCache } from "../core/ttlCache.js";
 import type { AlertEvent, InboundEvent, MediaEvent } from "./events.js";
 import { mergeEvents, renderAlerts, renderSingle, renderSummary, type RenderItem } from "./render.js";
+import { alertAdmins } from "./outbox.js";
 
 interface Bucket {
   media: Map<string, MediaEvent>;
@@ -79,6 +80,8 @@ export class Notifier {
         log.debug(`notify: alert "${ev.title}" handled elsewhere, not posting`);
         continue;
       }
+      // Admin alerts also go out by email / phone push when those are set up.
+      if (ev.type === "alert") alertAdmins({ level: ev.level, title: ev.title, text: ev.message, key: `alert:${ev.dedupeKey}`, source: ev.source });
       const channelId = ev.type === "media" ? this.channelFor(ev) : this.alertChannel;
       if (!channelId) {
         log.debug(`notify: no channel configured for ${ev.type} event "${ev.dedupeKey}", dropping`);
@@ -113,6 +116,11 @@ export class Notifier {
     if (bucket.timer) clearTimeout(bucket.timer);
     bucket.timer = undefined;
 
+    if (!this.cfg.discordToken) {
+      // Running without Discord: alerts went out by email/push already; nothing to post.
+      this.buckets.delete(channelId);
+      return;
+    }
     if (!this.client.isReady()) {
       // Discord not connected yet: try again shortly, keep the events.
       if (!this.stopped) bucket.timer = setTimeout(() => void this.flush(channelId), 10_000).unref();
