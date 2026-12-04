@@ -96,7 +96,10 @@ export function groupQueue(app: ArrApp, records: Json[]): QItem[] {
   });
 }
 
-/** What's wrong with a download, and what to do about it. */
+/**
+ * What's wrong with a download, and what to do about it (and how long to wait first). The AI's
+ * title_status has a simpler "is it stuck?" for people (ai/arrTools.ts, stuckReason).
+ */
 export function diagnose(q: QItem, now: number, stallHours: number): Diagnosis {
   const text = q.messages.join(" | ");
   const why = (s: string) => (q.messages.length ? `${s}: ${q.messages.slice(0, 2).join("; ")}` : s);

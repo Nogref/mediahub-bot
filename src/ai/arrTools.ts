@@ -8,7 +8,7 @@
  * Members: look-ups, "search again", and "retry" for a download that's
  * actually stuck. Admins (and the automatic stall fixer) also get release
  * lists, grabbing a specific release, removing downloads and monitoring.
- * Nothing here deletes files.
+ * Nothing here deletes files. The tool contract (ExtraTool, ToolOutput…) is in tools.ts.
  */
 import type { Store, TrackedRequest } from "../core/db.js";
 import type { ArrApi } from "../redownload/arr.js";
@@ -113,7 +113,12 @@ interface Resolved {
   plex?: LibItem | null;
 }
 
-/** Is a queue item stuck (as opposed to downloading normally)? Returns the reason. */
+/**
+ * Is a queue item stuck (as opposed to downloading normally)? Returns the reason, in words for
+ * the model; members may only retry downloads this calls stuck. The queue doctor
+ * (auto/queueDoctor.ts, diagnose) makes its own, finer call about what to *do*, and usually
+ * fixes these well before they'd count as stuck here (12 hours).
+ */
 export function stuckReason(q: Json, now = Date.now()): string | undefined {
   const status = String(q.status ?? "").toLowerCase();
   const tracked = String(q.trackedDownloadStatus ?? "").toLowerCase();
