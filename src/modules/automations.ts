@@ -455,6 +455,13 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
     },
     startCore: () => {
       runner.start();
+      // The apps' own health webhooks: the health watch reports those (patiently, without the
+      // flapping), so they don't also go out on their own; it just checks again soon.
+      ctx.notifier.addAlertFilter((ev) => {
+        if (!runner.isOn("health") || !/^(radarr|sonarr|lidarr):health(ok)?:/.test(ev.dedupeKey)) return false;
+        runner.soon("health", 60_000);
+        return true;
+      });
       // A new file was imported: check it soon rather than at the next sweep.
       ctx.notifier.subscribe((ev) => {
         if (ev.type === "media" && (ev.source === "radarr" || ev.source === "sonarr")) runner.soon("badfiles");

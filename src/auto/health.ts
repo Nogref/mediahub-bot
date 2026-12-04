@@ -36,11 +36,29 @@ interface Tracked {
   text: string;
   level: "warn" | "error";
   healedAt?: number;
+  /** Checks in a row it's been gone (it only counts as fixed after CLEAR_CHECKS). */
+  gone?: number;
+  /** Reported as coming and going (stays quiet until it's down for FLAP_LONG_MS). */
+  flapping?: boolean;
 }
 interface HealthState {
   open: Record<string, Tracked>;
   plexMapped?: boolean;
+  /** When each problem was last reported, for spotting ones that keep coming and going. */
+  reports?: Record<string, number[]>;
+  /** When we last said a problem keeps coming and going (once a day each). */
+  flapNoted?: Record<string, number>;
 }
+
+/** Indexers and download clients drop out briefly all the time; give them this long before saying anything. */
+const FLAKY_GRACE_MS = 60 * 60_000;
+/** Checks in a row a problem must be gone before it counts as fixed. */
+const CLEAR_CHECKS = 2;
+/** Reported this many times in a day: it's flapping, so stop reporting each time. */
+const FLAP_REPORTS = 2;
+/** A flapping problem that stays down this long gets reported after all. */
+const FLAP_LONG_MS = 6 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
 
 export interface HealthDeps {
   apps: ArrApp[];
@@ -63,7 +81,8 @@ export function arrProblems(app: ArrApp, items: Json[]): Problem[] {
             ? ({ app, what: "downloadClients" } as const)
             : undefined;
       return {
-        key: `${app.key}:${source}:${String(h.message ?? "").slice(0, 80)}`,
+        // Keyed by the check, not its message: "failures: A" becoming "failures: A, B" is the same problem.
+        key: `${app.key}:${source || String(h.message ?? "").slice(0, 80)}`,
         level: String(h.type).toLowerCase() === "error" ? "error" : "warn",
         text: `${app.name}: ${h.message ?? source}`,
         heal,
@@ -140,44 +159,80 @@ export class HealthWatch {
   async run(): Promise<Report | undefined> {
     const now = this.now();
     const st = this.d.store.kvGet<HealthState>(STATE_KEY) ?? { open: {} };
+    st.reports ??= {};
+    st.flapNoted ??= {};
+    for (const [k, ts] of Object.entries(st.reports)) {
+      const recent = ts.filter((t) => now - t < DAY_MS);
+      if (recent.length) st.reports[k] = recent;
+      else delete st.reports[k];
+    }
+    for (const [k, t] of Object.entries(st.flapNoted)) if (now - t > DAY_MS) delete st.flapNoted[k];
+
     const found = await this.problems(st);
     const lines: string[] = [];
     let level: Report["level"] = "ok";
-    const healed: string[] = [];
+    const raise = (l: "warn" | "error") => {
+      if (l === "error") level = "error";
+      else if (level !== "error") level = "warn";
+    };
 
     for (const p of found) {
       const t = (st.open[p.key] ??= { first: now, seen: 0, text: p.text, level: p.level });
       t.seen++;
+      t.gone = 0;
       t.text = p.text;
       t.level = p.level;
-      // Self-heal: re-test indexers / download clients (at most hourly).
+      // Self-heal: re-test indexers / download clients (straight away, then at most hourly).
       if (p.heal && (!t.healedAt || now - t.healedAt > HEAL_EVERY_MS)) {
         t.healedAt = now;
         const path = p.heal.what === "indexers" ? "/indexer/testall" : "/downloadclient/testall";
         try {
           await p.heal.app.api.call(path, { method: "POST", timeoutMs: 60_000 });
-          healed.push(`${p.heal.app.name} ${p.heal.what === "indexers" ? "indexers" : "download clients"}`);
+          log.info(`auto: health watch re-tested ${p.heal.app.name} ${p.heal.what === "indexers" ? "indexers" : "download clients"}`);
         } catch (err) {
           log.info(`auto: re-testing ${p.heal.app.name} ${p.heal.what} didn't help: ${(err as Error).message}`);
         }
-        continue; // see if that cleared it before telling anyone
+        if (t.seen === 1) continue; // see if that cleared it before telling anyone
       }
-      if (t.seen >= 2 && !t.reported) {
-        t.reported = true;
-        lines.push(`${p.level === "error" ? "🔴" : "🟠"} ${p.text}${t.healedAt ? " (I re-tested it, but it's still failing)" : ""}`);
-        if (p.level === "error") level = "error";
-        else if (level !== "error") level = "warn";
+      if (t.reported) continue;
+      // Indexers and download clients get an hour; everything else two checks in a row.
+      if (t.seen < 2 || (p.heal && now - t.first < FLAKY_GRACE_MS)) continue;
+      const before = st.reports[p.key] ?? [];
+      if (before.length >= FLAP_REPORTS - 1 && now - t.first < FLAP_LONG_MS) {
+        // It keeps coming and going: say so once a day, then only if it stays down for hours.
+        t.flapping = true;
+        if (!st.flapNoted[p.key]) {
+          st.flapNoted[p.key] = now;
+          lines.push(
+            `🔁 ${p.text} It keeps coming and going (${before.length + 1} times today), so I'll only say more if it stays down for ${FLAP_LONG_MS / 3_600_000} hours.`,
+          );
+          raise("warn");
+        }
+        continue;
       }
+      t.reported = true;
+      st.reports[p.key] = [...before, now];
+      const note = t.flapping
+        ? ` (down for ${Math.round((now - t.first) / 3_600_000)} hours now)`
+        : t.healedAt
+          ? " (I re-tested it, but it's still failing)"
+          : "";
+      lines.push(`${p.level === "error" ? "🔴" : "🟠"} ${p.text}${note}`);
+      raise(p.level);
     }
     const still = new Set(found.map((p) => p.key));
     for (const [k, t] of Object.entries(st.open)) {
       if (still.has(k)) continue;
-      if (t.reported) lines.push(`🟢 Fixed${t.healedAt ? " (after the bot re-tested it)" : ""}: ${t.text}`);
-      else if (t.healedAt) lines.push(`🩹 Re-testing cleared it: ${t.text}`);
+      // Gone for one check isn't fixed yet (that's what makes flaky things chatty).
+      t.gone = (t.gone ?? 0) + 1;
+      if (t.gone < CLEAR_CHECKS) continue;
+      if (t.reported && !t.flapping) lines.push(`🟢 Fixed${t.healedAt ? " (after the bot re-tested it)" : ""}: ${t.text}`);
+      else if (t.reported || t.healedAt) log.info(`auto: health watch: cleared ${t.text}`);
+      // A problem that came and went without being reported still counts toward "keeps coming and going".
+      if (!t.reported && t.seen >= 2) st.reports[k] = [...(st.reports[k] ?? []), now];
       delete st.open[k];
     }
     this.d.store.kvSet(STATE_KEY, st);
-    if (healed.length) log.info(`auto: health watch re-tested ${healed.join(", ")}`);
     if (!lines.length) {
       const open = Object.keys(st.open).length;
       return { level: "info", title: "Health watch", lines: [], summary: open ? `${open} open problem${open === 1 ? "" : "s"}` : "all healthy" };

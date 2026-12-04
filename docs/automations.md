@@ -47,7 +47,7 @@ It works alongside `/missing` (where members ask for gaps themselves): this one 
 
 ## Health watch
 
-Every 5 minutes it checks Radarr/Sonarr/Lidarr's own health warnings (indexers failing, download client unreachable, root folder missing…), free disk space (under `AUTO_DISK_MIN_GB`, 50, or 5%), and Plex remote access dropping (once it has worked). A failing indexer or download client is re-tested first, which often clears it; a problem is only reported if it's still there on the next check, and you hear again when it's fixed. Services going up and down are the [status board](features.md#status-board)'s job, which also alerts by email and push.
+Every 5 minutes it checks Radarr/Sonarr/Lidarr's own health warnings (indexers failing, download client unreachable, root folder missing…), free disk space (under `AUTO_DISK_MIN_GB`, 50, or 5%), and Plex remote access dropping (once it has worked). A failing indexer or download client is re-tested first, which often clears it, and gets an hour before it's reported (they drop out briefly all the time); anything else is reported if it's still there on the next check. A problem counts as fixed once it's been gone for two checks in a row, and you hear when it is. One that keeps coming and going gets a single "keeps coming and going" note a day, and after that is only reported again if it stays down for 6 hours. While the health watch is on, it also takes over Radarr/Sonarr/Lidarr's own health webhooks, so those don't arrive twice. Services going up and down are the [status board](features.md#status-board)'s job, which also alerts by email and push.
 
 ## Where the AI helper steps in
 

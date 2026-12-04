@@ -462,32 +462,57 @@ test("missing search: aired episodes and released movies, backs off, and says wh
 
 // ---- health watch ------------------------------------------------------------------------------
 
-test("health watch: re-tests failing indexers first, reports what's still wrong, and says when it clears", async () => {
+test("health watch: re-tests failing indexers first, gives them an hour, reports what's still wrong, and says when it clears", async () => {
   reset();
+  let now = Date.now();
   const store = new Store(tmpDir());
   S.radarr.health = [{ source: "IndexerStatusCheck", type: "warning", message: "Indexers unavailable due to failures: NZBgeek" }];
   S.sonarr.disk = [{ path: "/tv", freeSpace: 30 * 1024 ** 3, totalSpace: 400 * 1024 ** 3 }];
-  const watch = new HealthWatch({ apps: appsFor(), plex: cfgFor().plex, store, diskMinGb: 50 });
+  const watch = new HealthWatch({ apps: appsFor(), plex: cfgFor().plex, store, diskMinGb: 50, now: () => now });
+  const step = async (mins = 5) => {
+    now += mins * 60_000;
+    return watch.run();
+  };
 
   const r1 = await watch.run();
   assert.equal(calls("POST", "/radarr/api/v3/indexer/testall").length, 1, "self-heal first");
   assert.deepEqual(r1.lines, [], "nothing reported on the first sighting");
+  const r2 = await step();
+  assert.match(r2.lines.join("\n"), /Disk \/tv is nearly full: 30 GB free of 400 GB/, "disk: two checks in a row");
+  assert.doesNotMatch(r2.lines.join("\n"), /Indexers/, "indexers get an hour");
+  // The message changes as more indexers fail: still the same problem.
+  S.radarr.health = [{ source: "IndexerStatusCheck", type: "warning", message: "Indexers unavailable due to failures: NZBgeek, DrunkenSlug" }];
+  const r3 = await step(60);
+  assert.match(r3.lines.join("\n"), /Radarr: Indexers unavailable due to failures: NZBgeek, DrunkenSlug \(I re-tested it, but it's still failing\)/);
+  assert.equal((await step()).lines.length, 0, "said once");
 
-  const r2 = await watch.run();
-  assert.equal(r2.level, "warn");
-  assert.match(r2.lines.join("\n"), /Radarr: Indexers unavailable.*re-tested it, but it's still failing/);
-  assert.match(r2.lines.join("\n"), /Disk \/tv is nearly full: 30 GB free of 400 GB/);
-  assert.equal((await watch.run()).lines.length, 0, "said once");
-
-  // Plex remote access drops (it worked before), the indexer recovers, the disk gets room.
-  S.plex = { mappingState: "unknown", mappingError: "unreachable" };
+  // Gone for one check isn't fixed; two is.
   S.radarr.health = [];
   S.sonarr.disk = [{ path: "/tv", freeSpace: 300 * 1024 ** 3, totalSpace: 400 * 1024 ** 3 }];
-  const r3 = await watch.run();
-  assert.match(r3.lines.join("\n"), /🟢 Fixed.*Indexers unavailable/);
-  assert.match(r3.lines.join("\n"), /🟢 Fixed: Disk \/tv/);
-  const r4 = await watch.run();
-  assert.match(r4.lines.join("\n"), /Plex remote access is down \(unreachable\)/);
+  assert.equal((await step()).lines.length, 0);
+  const r4 = await step();
+  assert.match(r4.lines.join("\n"), /🟢 Fixed.*Indexers unavailable/);
+  assert.match(r4.lines.join("\n"), /🟢 Fixed: Disk \/tv/);
+
+  // It comes back the same day: that's flapping. One note, then quiet (no more down / fixed lines).
+  S.radarr.health = [{ source: "IndexerStatusCheck", type: "warning", message: "Indexers unavailable due to failures: NZBgeek" }];
+  await step();
+  const r5 = await step(65);
+  assert.match(r5.lines.join("\n"), /🔁 Radarr: Indexers unavailable.*keeps coming and going \(2 times today\)/);
+  S.radarr.health = [];
+  await step();
+  assert.equal((await step()).lines.length, 0, "its fix isn't news");
+  S.radarr.health = [{ source: "IndexerStatusCheck", type: "warning", message: "Indexers unavailable due to failures: NZBgeek" }];
+  await step();
+  assert.equal((await step(65)).lines.length, 0, "no second note today");
+  // …unless it stays down for hours.
+  assert.match((await step(6 * 60)).lines.join(), /🟠 Radarr: Indexers unavailable.*\(down for 7 hours now\)/);
+
+  // Plex remote access drops (it worked before).
+  S.radarr.health = [];
+  S.plex = { mappingState: "unknown", mappingError: "unreachable" };
+  await step();
+  assert.match((await step()).lines.join("\n"), /Plex remote access is down \(unreachable\)/);
 
   assert.equal(arrProblems(appsFor()[0], [{ source: "DownloadClientStatusCheck", type: "error", message: "x" }])[0].heal.what, "downloadClients");
   assert.equal(arrProblems(appsFor()[0], [{ source: "UpdateCheck", type: "notice", message: "x" }]).length, 0);
