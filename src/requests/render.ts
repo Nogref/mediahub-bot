@@ -50,7 +50,14 @@ function steps(r: TrackedRequest, tr: RqTracker): string[] {
 function seasonLine(s: SeasonProgress): string {
   const name = `**Season ${s.season}**`;
   if (s.coarse) {
-    const what = s.coarse === "available" ? "✅ on Plex" : s.coarse === "partial" ? "🟡 partly on Plex" : s.downloading ? `⬇️ ${s.downloading} downloading` : "🔎 finding it";
+    const what =
+      s.coarse === "available"
+        ? "✅ on Plex"
+        : s.coarse === "partial"
+          ? "🟡 partly on Plex"
+          : s.downloading
+            ? `⬇️ ${s.downloading} downloading`
+            : "🔎 finding it";
     return `${name}: ${what}`;
   }
   if (s.aired === 0) return `${name}: 🗓️ ${s.startsAt ? `starts ${t(s.startsAt, "D")}` : "hasn't aired yet"}`;
@@ -92,7 +99,12 @@ export function trackerEmbed(r: TrackedRequest, tr: RqTracker): EmbedBuilder {
                 : tr.state === "not_out"
                   ? "🗓️ Not out yet. It downloads as soon as it airs."
                   : "New episodes show up on Plex one by one as they finish.";
-  const body = r.kind === "tv" && tr.seasons?.length ? tr.seasons.slice(0, 20).map(seasonLine) : r.kind !== "tv" ? steps(r, tr) : [tr.state === "downloading" ? `⬇️ ${downloadText(tr)}` : "🔎 Finding it…"];
+  const body =
+    r.kind === "tv" && tr.seasons?.length
+      ? tr.seasons.slice(0, 20).map(seasonLine)
+      : r.kind !== "tv"
+        ? steps(r, tr)
+        : [tr.state === "downloading" ? `⬇️ ${downloadText(tr)}` : "🔎 Finding it…"];
   e.setColor(end?.color ?? (tr.state === "stalled" ? Colors.warn : Colors.info))
     .setTitle(truncate(`${end ? `${end.title}: ` : `${ICON[r.kind]} `}${label}`, 256))
     .setDescription(
@@ -116,6 +128,17 @@ export function trackerPayload(r: TrackedRequest, tr: RqTracker) {
 
 /** Only edit the card when something visible changed. */
 export function signature(tr: RqTracker): string {
-  const seasons = (tr.seasons ?? []).map((s) => `${s.season}:${s.onPlex}/${s.aired}/${s.downloading}/${s.coarse ?? ""}/${s.progress === undefined ? "" : Math.floor(s.progress / 10)}`).join(",");
-  return [tr.state, tr.stalledAt ? 1 : 0, tr.progress === undefined ? "" : Math.floor(tr.progress / 5), tr.eta ? Math.floor(Date.parse(tr.eta) / 300_000) : "", tr.queueStatus, tr.releaseAt, seasons, tr.tracks?.have].join("|");
+  const seasons = (tr.seasons ?? [])
+    .map((s) => `${s.season}:${s.onPlex}/${s.aired}/${s.downloading}/${s.coarse ?? ""}/${s.progress === undefined ? "" : Math.floor(s.progress / 10)}`)
+    .join(",");
+  return [
+    tr.state,
+    tr.stalledAt ? 1 : 0,
+    tr.progress === undefined ? "" : Math.floor(tr.progress / 5),
+    tr.eta ? Math.floor(Date.parse(tr.eta) / 300_000) : "",
+    tr.queueStatus,
+    tr.releaseAt,
+    seasons,
+    tr.tracks?.have,
+  ].join("|");
 }

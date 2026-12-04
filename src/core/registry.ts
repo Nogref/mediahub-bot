@@ -41,7 +41,10 @@ function hideFromMembers(b: SlashCommandBuilder) {
   b.setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild);
 }
 
-function handlerKey(i: { commandName: string; options: { getSubcommandGroup(required?: boolean): string | null; getSubcommand(required?: boolean): string | null } }) {
+function handlerKey(i: {
+  commandName: string;
+  options: { getSubcommandGroup(required?: boolean): string | null; getSubcommand(required?: boolean): string | null };
+}) {
   return [i.commandName, i.options.getSubcommandGroup(false), i.options.getSubcommand(false)].filter(Boolean).join(" ");
 }
 
@@ -122,7 +125,12 @@ export class Registry {
         b.addSubcommand((sb) => {
           sb.setName(s.name).setDescription(s.description);
           s.build?.(sb);
-          this.specs.push({ key: `${name} ${s.name}`, description: s.description, gate: gateOf(s), options: (sb.toJSON().options ?? []) as APIApplicationCommandBasicOption[] });
+          this.specs.push({
+            key: `${name} ${s.name}`,
+            description: s.description,
+            gate: gateOf(s),
+            options: (sb.toJSON().options ?? []) as APIApplicationCommandBasicOption[],
+          });
           return sb;
         });
         this.handlers.set(`${name} ${s.name}`, s);
@@ -135,7 +143,12 @@ export class Registry {
             gb.addSubcommand((sb) => {
               sb.setName(s.name).setDescription(s.description);
               s.build?.(sb);
-              this.specs.push({ key: `${name} ${gname} ${s.name}`, description: s.description, gate: gateOf(s), options: (sb.toJSON().options ?? []) as APIApplicationCommandBasicOption[] });
+              this.specs.push({
+                key: `${name} ${gname} ${s.name}`,
+                description: s.description,
+                gate: gateOf(s),
+                options: (sb.toJSON().options ?? []) as APIApplicationCommandBasicOption[],
+              });
               return sb;
             });
             this.handlers.set(`${name} ${gname} ${s.name}`, s);

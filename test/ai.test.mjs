@@ -88,12 +88,19 @@ test("format: chunks long answers, names tools nicely, summarises arguments, str
   assert.equal(clean("<think>hmm</think>Hello"), "Hello");
   const withConfirm = renderAnswer({ text: "Replace it?\n[[confirm]]", convId: "c1" });
   assert.equal(withConfirm[0].content, "Replace it?");
-  assert.deepEqual(json(withConfirm[0].components[0]).components.map((b) => b.custom_id), ["ai:yes:c1", "ai:no:c1"]);
+  assert.deepEqual(
+    json(withConfirm[0].components[0]).components.map((b) => b.custom_id),
+    ["ai:yes:c1", "ai:no:c1"],
+  );
   assert.equal(renderAnswer({ text: "", convId: "c1", didSomething: true })[0].content, "✅ Done.");
 });
 
 test("prompt: members get no-jargon rules and no admin commands; admins get both; fix results parse", () => {
-  const help = [{ usage: "/request movie", description: "Ask for a movie" }, { usage: "/admin x", description: "Admin thing", gate: "admin" }, { usage: "/ask", description: "this" }];
+  const help = [
+    { usage: "/request movie", description: "Ask for a movie" },
+    { usage: "/admin x", description: "Admin thing", gate: "admin" },
+    { usage: "/ask", description: "this" },
+  ];
   const member = systemPrompt({ server: "S", asker: { id: "1", name: "Al", isAdmin: false, plexUsername: "alplex", seerrUserId: 4 }, where: "thread", help });
   assert.match(member, /never Radarr, Sonarr, Seerr/);
   assert.match(member, /Their Plex username is alplex/);
@@ -123,9 +130,13 @@ test("fallback hints, mention stripping, and the 'Ask the helper' button only wh
 });
 
 test("welcome post mentions /ask only when the AI helper is on", () => {
-  const on = renderPost("welcome", DEFAULT_POSTS.welcome, { server: "S", ai: true }).embeds.map((e) => e.toJSON().description).join("\n");
+  const on = renderPost("welcome", DEFAULT_POSTS.welcome, { server: "S", ai: true })
+    .embeds.map((e) => e.toJSON().description)
+    .join("\n");
   assert.match(on, /Not sure how to do something\?\*\* Just ask me in plain words: use `\/ask`, DM me, or @mention me/);
-  const off = renderPost("welcome", DEFAULT_POSTS.welcome, { server: "S" }).embeds.map((e) => e.toJSON().description).join("\n");
+  const off = renderPost("welcome", DEFAULT_POSTS.welcome, { server: "S" })
+    .embeds.map((e) => e.toJSON().description)
+    .join("\n");
   assert.doesNotMatch(off, /\/ask|\{ask\}/);
 });
 
@@ -345,7 +356,10 @@ test("a Seerr request the AI makes is handed to the request tracker for the pers
     await ask(env, "please request dune");
     await until(() => made.length);
     await new Promise((r) => setTimeout(r, 50));
-    assert.deepEqual(made.map((e) => [e.request.id, e.discordUserId]), [[501, "u1"]]);
+    assert.deepEqual(
+      made.map((e) => [e.request.id, e.discordUserId]),
+      [[501, "u1"]],
+    );
     // A plain chat doesn't go looking.
     await ask(env, "thanks");
     await new Promise((r) => setTimeout(r, 50));
@@ -391,4 +405,3 @@ test("a model made in Open WebUI: its attached tools are used unless AI_*_TOOL_I
   await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual(env.mod.helper.toolsFor({ where: "dm", admin: true }), []);
 });
-

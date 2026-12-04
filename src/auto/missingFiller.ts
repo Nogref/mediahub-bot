@@ -64,7 +64,15 @@ export class MissingFiller {
         for (const e of res.records ?? []) {
           const aired = e.airDateUtc ? Date.parse(e.airDateUtc) : NaN;
           if (!Number.isFinite(aired) || now - aired < DAY || e.monitored === false) continue;
-          out.push({ key: `sonarr:${e.id}`, app, label: labelFor(app, { series: e.series, episode: e }), group: e.series?.title ?? "a show", episodeId: e.id, seriesId: e.seriesId, season: e.seasonNumber });
+          out.push({
+            key: `sonarr:${e.id}`,
+            app,
+            label: labelFor(app, { series: e.series, episode: e }),
+            group: e.series?.title ?? "a show",
+            episodeId: e.id,
+            seriesId: e.seriesId,
+            season: e.seasonNumber,
+          });
         }
       } else if (app.key === "radarr") {
         const movies = await app.api.call<Json[]>(`/movie`, { timeoutMs: 60_000 });
@@ -113,7 +121,9 @@ export class MissingFiller {
     this.d.store.kvSet(STATE_KEY, st);
 
     if (!pick.length && !found.length) {
-      return manual ? { level: "info", title: "Missing check", lines: [], summary: wanted.length ? `${wanted.length} missing, all searched recently` : "nothing missing" } : undefined;
+      return manual
+        ? { level: "info", title: "Missing check", lines: [], summary: wanted.length ? `${wanted.length} missing, all searched recently` : "nothing missing" }
+        : undefined;
     }
     const shows = new Map<string, number>();
     let movies = 0;
@@ -128,10 +138,15 @@ export class MissingFiller {
     ];
     const lines: string[] = [];
     if (found.length) lines.push(`🎉 Turned up since the last search: ${list(found)}.`);
-    if (pick.length) lines.push(`🔎 Searched for ${pick.length} missing: ${parts.join(", ")}.${due.length > pick.length ? ` ${due.length - pick.length} more next time.` : ""}`);
+    if (pick.length)
+      lines.push(
+        `🔎 Searched for ${pick.length} missing: ${parts.join(", ")}.${due.length > pick.length ? ` ${due.length - pick.length} more next time.` : ""}`,
+      );
     return {
       level: "info",
-      title: found.length ? `${found.length} missing item${found.length === 1 ? "" : "s"} turned up` : `Searched for ${pick.length} missing item${pick.length === 1 ? "" : "s"}`,
+      title: found.length
+        ? `${found.length} missing item${found.length === 1 ? "" : "s"} turned up`
+        : `Searched for ${pick.length} missing item${pick.length === 1 ? "" : "s"}`,
       lines,
       summary: `searched ${pick.length}${found.length ? `, ${found.length} turned up` : ""} (${wanted.length} missing in all)`,
     };

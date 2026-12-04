@@ -14,8 +14,12 @@ import { fakeClient, fakeConfig, json } from "./helpers.mjs";
 
 test("Seerr MEDIA_AVAILABLE becomes a confirming movie event", () => {
   const [ev] = parseSeerr({
-    notification_type: "MEDIA_AVAILABLE", subject: "The Matrix (1999)", message: "Neo.", image: "https://image.tmdb.org/t/p/w600/x.jpg",
-    media: { media_type: "movie", tmdbId: "603", tvdbId: "" }, request: { request_id: "77" },
+    notification_type: "MEDIA_AVAILABLE",
+    subject: "The Matrix (1999)",
+    message: "Neo.",
+    image: "https://image.tmdb.org/t/p/w600/x.jpg",
+    media: { media_type: "movie", tmdbId: "603", tvdbId: "" },
+    request: { request_id: "77" },
   });
   assert.equal(ev.type, "media");
   assert.equal(ev.title, "The Matrix");
@@ -28,10 +32,24 @@ test("Seerr MEDIA_AVAILABLE becomes a confirming movie event", () => {
 
 test("Tautulli ignores playback and maps recently-added", () => {
   for (const action of ["play", "resume", "pause", "stop", "watched"]) assert.deepEqual(parseTautulli({ action, media_type: "movie", title: "X" }), []);
-  const [movie] = parseTautulli({ action: "created", media_type: "movie", title: "Heat", year: "1995", tmdb_id: "949", poster_url: "https://i.imgur.com/p.jpg" });
+  const [movie] = parseTautulli({
+    action: "created",
+    media_type: "movie",
+    title: "Heat",
+    year: "1995",
+    tmdb_id: "949",
+    poster_url: "https://i.imgur.com/p.jpg",
+  });
   assert.equal(movie.dedupeKey, "movie:tmdb:949");
   assert.equal(movie.confirms, true);
-  const [ep] = parseTautulli({ action: "created", media_type: "episode", show_name: "Severance", season_num: "2", episode_num: "3", episode_name: "Who Is Alive?" });
+  const [ep] = parseTautulli({
+    action: "created",
+    media_type: "episode",
+    show_name: "Severance",
+    season_num: "2",
+    episode_num: "3",
+    episode_name: "Who Is Alive?",
+  });
   assert.equal(ep.kind, "episode");
   assert.equal(ep.confirms, false, "single episodes never ping requesters");
   const [down] = parseTautulli({ action: "intdown" });
@@ -47,9 +65,20 @@ test("*arr webhooks: imports announced, upgrades skipped, health → alerts", ()
   assert.deepEqual(parseRadarr({ eventType: "Download", isUpgrade: true, movie: { title: "Heat" } }), []);
   assert.deepEqual(parseRadarr({ eventType: "Grab" }), []);
   assert.equal(parseRadarr({ eventType: "Test" })[0].type, "alert");
-  const eps = parseSonarr({ eventType: "Download", series: { title: "Severance" }, episodes: [{ seasonNumber: 2, episodeNumber: 1 }, { seasonNumber: 2, episodeNumber: 2 }] });
+  const eps = parseSonarr({
+    eventType: "Download",
+    series: { title: "Severance" },
+    episodes: [
+      { seasonNumber: 2, episodeNumber: 1 },
+      { seasonNumber: 2, episodeNumber: 2 },
+    ],
+  });
   assert.equal(eps.length, 2);
-  const [alb] = parseLidarr({ eventType: "Download", artist: { name: "Radiohead" }, album: { id: 5, mbId: "rg-1", title: "OK Computer (Remastered)", releaseDate: "1997-05-21T00:00:00Z" } });
+  const [alb] = parseLidarr({
+    eventType: "Download",
+    artist: { name: "Radiohead" },
+    album: { id: 5, mbId: "rg-1", title: "OK Computer (Remastered)", releaseDate: "1997-05-21T00:00:00Z" },
+  });
   assert.equal(alb.kind, "album");
   assert.equal(alb.confirms, true);
   assert.equal(alb.match.mbAlbumId, "rg-1");
@@ -101,7 +130,10 @@ test("health tracker debounces down and reports recovery once", () => {
   r = t.evaluate(ok, 62_000);
   assert.equal(r.transitions[0].up, true);
   assert.equal(r.transitions[0].downForMs, 60_000);
-  assert.deepEqual(persisted, [["lidarr", false], ["lidarr", true]]);
+  assert.deepEqual(persisted, [
+    ["lidarr", false],
+    ["lidarr", true],
+  ]);
   assert.match(overall(instantViews([{ key: "a", name: "A", ok: true, latencyMs: 3000 }], 2000)).summary, /Degraded/);
 });
 
@@ -154,7 +186,14 @@ test("notifier: nothing public while announcements are off; when on, batches and
   assert.equal(store.pendingRequests().length, 1, "the request tracker marks it done, not the notifier");
 
   // Seerr confirms it later: already announced, nothing more to post.
-  n.publish(parseSeerr({ notification_type: "MEDIA_AVAILABLE", subject: "The Matrix (1999)", media: { media_type: "movie", tmdbId: "603" }, request: { request_id: "77" } }));
+  n.publish(
+    parseSeerr({
+      notification_type: "MEDIA_AVAILABLE",
+      subject: "The Matrix (1999)",
+      media: { media_type: "movie", tmdbId: "603" },
+      request: { request_id: "77" },
+    }),
+  );
   await n.flush("c-notify");
   assert.equal(client.sent.length, 2);
   n.stop();
@@ -162,7 +201,12 @@ test("notifier: nothing public while announcements are off; when on, batches and
 });
 
 test("Seerr issue webhooks: created → admin alert, resolved → issue event", () => {
-  const [created] = parseSeerr({ notification_type: "ISSUE_CREATED", subject: "Heat (1995)", message: "No sound", issue: { issue_id: "4", issue_type: "AUDIO", reportedBy_username: "sam" } });
+  const [created] = parseSeerr({
+    notification_type: "ISSUE_CREATED",
+    subject: "Heat (1995)",
+    message: "No sound",
+    issue: { issue_id: "4", issue_type: "AUDIO", reportedBy_username: "sam" },
+  });
   assert.equal(created.type, "alert");
   assert.match(created.title, /New audio issue: Heat \(1995\)/);
   assert.equal(created.dedupeKey, "seerr:issue:4");
@@ -193,27 +237,39 @@ test("welcome post: links fill in (with buttons), and lines for links that aren'
   assert.match(text, /Requesting on https:\/\/nogref\.com works too/);
   assert.match(text, /`\/redownload start`.*\n`\/missing`.*\n`\/report`/);
   const buttons = withLinks.components[0].toJSON().components;
-  assert.deepEqual(buttons.map((b) => b.url ?? b.custom_id), ["https://nogref.com", "https://music.nogref.com", "optin:open", "posts:plezy"]);
+  assert.deepEqual(
+    buttons.map((b) => b.url ?? b.custom_id),
+    ["https://nogref.com", "https://music.nogref.com", "optin:open", "posts:plezy"],
+  );
 
   const bare = renderPost("welcome", DEFAULT_POSTS.welcome, { server: "Nogref" });
   const plain = bare.embeds.map((e) => e.toJSON().description).join("\n");
   assert.doesNotMatch(plain, /\{requests\}|\{music\}|Request on the web|\*\*Music:\*\*|Requesting on/);
   assert.match(plain, /`\/aurral` gets you your own login/);
-  assert.deepEqual(bare.components[0].toJSON().components.map((b) => b.custom_id), ["optin:open", "posts:plezy"]);
+  assert.deepEqual(
+    bare.components[0].toJSON().components.map((b) => b.custom_id),
+    ["optin:open", "posts:plezy"],
+  );
 });
 
 test("config: a pasted NAME=value line is read as just the value", async () => {
   const { loadConfig } = await import("../dist/config.js");
   const keep = { ...process.env };
   try {
-    Object.assign(process.env, { DISCORD_TOKEN: "t", GUILD_ID: "1", DATA_DIR: "/tmp/nonexistent-cfg", OPENWEBUI_URL: "http://owui:8080", OPENWEBUI_API_KEY: "sk-1", OPENWEBUI_MODEL: "OPENWEBUI_MODEL=plex-assistant" });
+    Object.assign(process.env, {
+      DISCORD_TOKEN: "t",
+      GUILD_ID: "1",
+      DATA_DIR: "/tmp/nonexistent-cfg",
+      OPENWEBUI_URL: "http://owui:8080",
+      OPENWEBUI_API_KEY: "sk-1",
+      OPENWEBUI_MODEL: "OPENWEBUI_MODEL=plex-assistant",
+    });
     assert.equal(loadConfig().ai.model, "plex-assistant");
   } finally {
     for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
     Object.assign(process.env, keep);
   }
 });
-
 
 test("config: Discord is optional; email, ntfy, alert levels and automations are read", async () => {
   const { loadConfig } = await import("../dist/config.js");
@@ -236,9 +292,27 @@ test("config: Discord is optional; email, ntfy, alert levels and automations are
     // A token without a server is a mistake worth stopping for.
     set({ DISCORD_TOKEN: "t" });
     assert.throws(() => loadConfig(), /GUILD_ID is missing/);
-    set({ SMTP_HOST: "smtp.example.com", SMTP_PORT: "465", SMTP_USER: "bot@example.com", SMTP_PASSWORD: "pw", ADMIN_EMAIL: "a@x.com, b@x.com", NTFY_TOPIC: "adm", ALERT_PUSH_LEVEL: "errors", AUTO_QUEUE_DOCTOR: "false", AUTO_GOOD_LANGUAGES: "English, Spanish" });
+    set({
+      SMTP_HOST: "smtp.example.com",
+      SMTP_PORT: "465",
+      SMTP_USER: "bot@example.com",
+      SMTP_PASSWORD: "pw",
+      ADMIN_EMAIL: "a@x.com, b@x.com",
+      NTFY_TOPIC: "adm",
+      ALERT_PUSH_LEVEL: "errors",
+      AUTO_QUEUE_DOCTOR: "false",
+      AUTO_GOOD_LANGUAGES: "English, Spanish",
+    });
     const c = loadConfig();
-    assert.deepEqual(c.email, { host: "smtp.example.com", port: 465, secure: true, user: "bot@example.com", password: "pw", from: "bot@example.com", adminTo: ["a@x.com", "b@x.com"] });
+    assert.deepEqual(c.email, {
+      host: "smtp.example.com",
+      port: 465,
+      secure: true,
+      user: "bot@example.com",
+      password: "pw",
+      from: "bot@example.com",
+      adminTo: ["a@x.com", "b@x.com"],
+    });
     assert.deepEqual(c.ntfy, { url: "https://ntfy.sh", topic: "adm", token: undefined });
     assert.equal(c.alerts.pushLevel, "error");
     assert.equal(c.auto.queueDoctor, false);
@@ -259,6 +333,19 @@ test("people: website people are named, never @mentioned, pinged or DMed", async
   assert.deepEqual(pingable("123", "web:w1", undefined), ["123"]);
   assert.equal(isWebUser("web:w1"), true);
   let fetched = false;
-  assert.equal(await dm({ users: { fetch: async () => { fetched = true; } } }, "web:w1", "hi"), false);
+  assert.equal(
+    await dm(
+      {
+        users: {
+          fetch: async () => {
+            fetched = true;
+          },
+        },
+      },
+      "web:w1",
+      "hi",
+    ),
+    false,
+  );
   assert.equal(fetched, false);
 });

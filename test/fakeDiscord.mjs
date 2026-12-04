@@ -14,12 +14,23 @@ function fakeDiscord({ admins = ["admin1"] } = {}) {
       typing: 0,
       isSendable: () => true,
       isThread: () => false,
-      async sendTyping() { ch.typing++; },
+      async sendTyping() {
+        ch.typing++;
+      },
       async send(p) {
         const payload = typeof p === "string" ? { content: p } : p;
         const post = { id: `m${next++}`, channelId: id, ...payload, deleted: false };
         posts.push(post);
-        return { ...post, channelId: id, async delete() { post.deleted = true; }, async edit(e) { Object.assign(post, e); } };
+        return {
+          ...post,
+          channelId: id,
+          async delete() {
+            post.deleted = true;
+          },
+          async edit(e) {
+            Object.assign(post, e);
+          },
+        };
       },
       ...extra,
     };
@@ -55,7 +66,9 @@ function fakeDiscord({ admins = ["admin1"] } = {}) {
           parentId: "c-general",
           added: [],
           members: { add: async (uid) => void t.added.push(uid) },
-          async setArchived(v) { t.archived = v; },
+          async setArchived(v) {
+            t.archived = v;
+          },
           async delete() {},
         });
         threadsMade.push({ ...opts, id: t.id });
@@ -91,9 +104,15 @@ function fakeDiscord({ admins = ["admin1"] } = {}) {
       reactions: [],
       replies: [],
       mentions: { has: (u) => mentionsBot && u.id === "bot" },
-      async delete() { msg.deleted = true; },
-      async react(e) { msg.reactions.push(e); },
-      async reply(p) { msg.replies.push(p); },
+      async delete() {
+        msg.deleted = true;
+      },
+      async react(e) {
+        msg.reactions.push(e);
+      },
+      async reply(p) {
+        msg.replies.push(p);
+      },
     };
     return msg;
   };

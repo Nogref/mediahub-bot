@@ -14,6 +14,7 @@ import { trackerPayload } from "../requests/render.js";
 import { RQ_FINAL, RequestTrackerStore } from "../requests/store.js";
 import { MediaStatus, posterUrl, type SeerrRequest } from "../services/seerr.js";
 import { yearOf } from "../core/discord.js";
+import { repeat, sleep } from "../core/util.js";
 
 /** What /request hands over once Seerr/Lidarr/Aurral has the request. */
 export interface RequestCreated {
@@ -28,7 +29,6 @@ export interface RequestCreated {
 const SEEN_KEY = "requests.seerrSeen";
 const MADE_KEY = "requests.botMadeSeerr";
 const SETTLE_MS = 2 * 60_000; // let /request record its own Seerr requests first
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Gap between backfill DMs, so a big backlog doesn't hit Discord's rate limits. */
 export const backfillGap = { ms: 1500 };
 /** Wait after a webhook before checking, so the file is in place. */
@@ -52,6 +52,7 @@ export const requestTracker: ModuleFactory = (ctx) => {
     fixer: aiFixes ? (r, t) => ctx.hooks?.stallFixer?.(r, t) ?? Promise.resolve(undefined) : undefined,
   });
   const timers: NodeJS.Timeout[] = [];
+  const stops: Array<() => void> = [];
 
   // A tracker card open on the website: check it more often than the usual schedule, while it's moving.
   const watched = new Map<number, number>();
@@ -68,13 +69,17 @@ export const requestTracker: ModuleFactory = (ctx) => {
 
   // The AI helper made a Seerr request for someone: same tracker as /request.
   bus.on("ai-request-made", (e: { request: SeerrRequest; discordUserId: string }) => {
-    void trackAiRequest(e.request, e.discordUserId).catch((err) => log.warn(`requests: couldn't start a tracker for the AI's request #${e.request.id}: ${(err as Error).message}`));
+    void trackAiRequest(e.request, e.discordUserId).catch((err) =>
+      log.warn(`requests: couldn't start a tracker for the AI's request #${e.request.id}: ${(err as Error).message}`),
+    );
   });
   bus.on("ai-fixed", (e: { requestId: number; summary: string }) => void engine.aiFixed(e.requestId, e.summary).catch(() => undefined));
 
   bus.on("request-created", (e: RequestCreated) => {
     if (e.madeSeerrRequest) store.kvSet(MADE_KEY, [...(store.kvGet<number[]>(MADE_KEY) ?? []), e.madeSeerrRequest].slice(-1000));
-    engine.track(e.id, { reply: e.reply, note: e.note }).catch((err) => log.error(`requests: couldn't start a tracker for #${e.id}: ${(err as Error).message}`));
+    engine
+      .track(e.id, { reply: e.reply, note: e.note })
+      .catch((err) => log.error(`requests: couldn't start a tracker for #${e.id}: ${(err as Error).message}`));
   });
 
   // A webhook said something arrived: check matching trackers now rather than on the next pass.
@@ -90,7 +95,9 @@ export const requestTracker: ModuleFactory = (ctx) => {
     if (!waiting.length) return;
     log.info(`requests: sending trackers for ${waiting.length} request(s) that were already waiting`);
     for (const r of waiting) {
-      await engine.track(r.id, { intro: "📬 Here's a live tracker for something you asked for earlier. I'll keep it updated until it's ready." }).catch(() => undefined);
+      await engine
+        .track(r.id, { intro: "📬 Here's a live tracker for something you asked for earlier. I'll keep it updated until it's ready." })
+        .catch(() => undefined);
       await sleep(backfillGap.ms);
     }
   }
@@ -184,7 +191,13 @@ export const requestTracker: ModuleFactory = (ctx) => {
     await i.editReply({ ...trackerPayload(r, t), content: RQ_FINAL.includes(t.state) ? "" : i.message.content }).catch(() => undefined);
   }
 
-  const mod: BotModule & { engine: RequestEngine; tstore: RequestTrackerStore; backfillPending: () => Promise<void>; pollSeerr: () => Promise<void>; trackAiRequest: typeof trackAiRequest } = {
+  const mod: BotModule & {
+    engine: RequestEngine;
+    tstore: RequestTrackerStore;
+    backfillPending: () => Promise<void>;
+    pollSeerr: () => Promise<void>;
+    trackAiRequest: typeof trackAiRequest;
+  } = {
     // exposed for tests
     engine,
     tstore,
@@ -199,14 +212,13 @@ export const requestTracker: ModuleFactory = (ctx) => {
       if (n) log.info(`requests: watching ${n} request(s)`);
       timers.push(setTimeout(() => void backfillPending().catch((err) => log.warn(`requests: backfill failed: ${(err as Error).message}`)), 20_000));
       if (services.seerr && cfg.notify.reconcileMinutes > 0) {
-        const poll = () => void pollSeerr().catch((err) => log.warn(`requests: couldn't check Seerr for new requests: ${(err as Error).message}`));
-        timers.push(setTimeout(poll, 45_000));
-        timers.push(setInterval(poll, cfg.notify.reconcileMinutes * 60_000));
+        stops.push(repeat("requests: checking Seerr for new requests", cfg.notify.reconcileMinutes * 60_000, pollSeerr, { firstMs: 45_000 }));
       }
     },
     stop: () => {
       engine.stop();
       timers.forEach((t) => clearTimeout(t));
+      stops.forEach((stop) => stop());
     },
   };
   return mod;

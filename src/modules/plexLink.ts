@@ -23,10 +23,10 @@ import { RedownloadStore } from "../redownload/store.js";
 import { plexTvFor } from "../services/plextv.js";
 import { ADMIN } from "./parents.js";
 import { mention } from "../core/people.js";
+import { sleep } from "../core/util.js";
 
 const PIN_WAIT_MS = 10 * 60_000;
 const POLL_MS = 3000;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GROUP = { name: "plex", description: "Who's linked their Plex account" };
 
 export const plexLink: ModuleFactory = (ctx) => {
@@ -56,7 +56,9 @@ export const plexLink: ModuleFactory = (ctx) => {
               "*The link is just for you and expires in 10 minutes. I only read your Plex username and account number; I never keep your Plex sign-in.*",
           ),
       ],
-      components: [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel("Sign in with Plex"))],
+      components: [
+        new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel("Sign in with Plex")),
+      ],
     });
 
     const deadline = Date.now() + PIN_WAIT_MS;
@@ -87,7 +89,14 @@ export const plexLink: ModuleFactory = (ctx) => {
     }
     plexTv.forgetCache(); // a fresh look, in case they were invited a minute ago
     const access = await plexTv.hasAccess(account.id);
-    rstore.saveLink({ discordUserId: i.user.id, plexUserId: account.id, plexUsername: account.username, hasAccess: access, linkedAt: Date.now(), verifiedAt: Date.now() });
+    rstore.saveLink({
+      discordUserId: i.user.id,
+      plexUserId: account.id,
+      plexUsername: account.username,
+      hasAccess: access,
+      linkedAt: Date.now(),
+      verifiedAt: Date.now(),
+    });
     log.info(`plex: ${i.user.id} linked to Plex ${account.username} (${account.id}), access=${access}`);
     await i.editReply({
       content: "",

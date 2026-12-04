@@ -16,7 +16,8 @@ import { mention } from "../core/people.js";
 const GROUP = { name: "web", description: "Website (Open WebUI) accounts for the AI helper" };
 
 type Account = { id: string; name: string; email?: string; role?: string };
-const ACCESS_LABEL = (a: WebAccess) => (a.who === "everyone" ? "every Open WebUI account" : a.who === "group" ? `the Open WebUI group "${a.group}"` : "linked accounts only");
+const ACCESS_LABEL = (a: WebAccess) =>
+  a.who === "everyone" ? "every Open WebUI account" : a.who === "group" ? `the Open WebUI group "${a.group}"` : "linked accounts only";
 const label = (u: Account) => (u.email && u.email !== u.name ? `${u.name} (${u.email})` : u.name);
 
 export function webAccountCommands(d: { owui: OpenWebUIClient; links: WebLinks }): SubcommandDef[] {
@@ -67,7 +68,9 @@ export function webAccountCommands(d: { owui: OpenWebUIClient; links: WebLinks }
         if (user.bot) return void (await i.editReply("❌ Pick a person, not a bot."));
         const before = d.links.get(account.id);
         d.links.set({ owuiId: account.id, owuiName: account.name, discordId: user.id, linkedBy: i.user.id, at: Date.now() });
-        log.info(`ai: ${i.user.id} linked website account ${account.name} (${account.id}) to ${user.id}${before && before.discordId !== user.id ? ` (was ${before.discordId})` : ""}`);
+        log.info(
+          `ai: ${i.user.id} linked website account ${account.name} (${account.id}) to ${user.id}${before && before.discordId !== user.id ? ` (was ${before.discordId})` : ""}`,
+        );
         const moved = before && before.discordId !== user.id ? `\nIt was linked to ${mention(before.discordId)} before.` : "";
         await i.editReply({
           content: `🔗 Linked the website account **${label(account)}** to ${mention(user.id)}. Chatting on the website, they now get the same tools and powers as in Discord. What the bot shows appears as cards in the chat, and their requests get a live tracker card right there.${moved}`,
@@ -97,7 +100,9 @@ export function webAccountCommands(d: { owui: OpenWebUIClient; links: WebLinks }
         const gone = link && d.links.remove(link.owuiId);
         if (gone) log.info(`ai: ${i.user.id} unlinked website account ${gone.owuiName} (${gone.owuiId})`);
         await i.reply({
-          content: gone ? `🔓 Unlinked **${gone.owuiName}** from ${mention(gone.discordId)}. On the website it can only look things up now.` : `❌ No linked website account called "${raw}".`,
+          content: gone
+            ? `🔓 Unlinked **${gone.owuiName}** from ${mention(gone.discordId)}. On the website it can only look things up now.`
+            : `❌ No linked website account called "${raw}".`,
           flags: MessageFlags.Ephemeral,
           allowedMentions: { parse: [] },
         });
@@ -120,7 +125,15 @@ export function webAccountCommands(d: { owui: OpenWebUIClient; links: WebLinks }
           .setTitle(`🌐 Website access: ${ACCESS_LABEL(d.links.access())}`)
           .setDescription(
             truncate(
-              [`**Linked to Discord** (${all.length})`, ...(lines.length ? lines : ["None yet. `/admin web link`"]), "", `**On the website only** (${own.length})`, ...(own.length ? own : [d.links.access().who === "linked" ? "Off. `/admin web access` lets Open WebUI accounts in without Discord." : "Nobody has chatted yet."])].join("\n"),
+              [
+                `**Linked to Discord** (${all.length})`,
+                ...(lines.length ? lines : ["None yet. `/admin web link`"]),
+                "",
+                `**On the website only** (${own.length})`,
+                ...(own.length
+                  ? own
+                  : [d.links.access().who === "linked" ? "Off. `/admin web access` lets Open WebUI accounts in without Discord." : "Nobody has chatted yet."]),
+              ].join("\n"),
               4000,
             ),
           )
@@ -150,7 +163,11 @@ export function webAccountCommands(d: { owui: OpenWebUIClient; links: WebLinks }
       execute: async (i) => {
         const who = i.options.getString("who", true) as WebAccess["who"];
         const group = i.options.getString("group")?.trim();
-        if (who === "group" && !group) return void (await i.reply({ content: "❌ Give the group's name too (as it's spelled in Open WebUI → Admin → Users → Groups).", flags: MessageFlags.Ephemeral }));
+        if (who === "group" && !group)
+          return void (await i.reply({
+            content: "❌ Give the group's name too (as it's spelled in Open WebUI → Admin → Users → Groups).",
+            flags: MessageFlags.Ephemeral,
+          }));
         const access: WebAccess = who === "group" ? { who, group } : { who };
         d.links.setAccess(access);
         log.info(`ai: ${i.user.id} set website access to ${ACCESS_LABEL(access)}`);

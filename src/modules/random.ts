@@ -1,13 +1,5 @@
 /** /random movie → a random movie from Plex, with a reroll button. */
-import {
-  ActionRowBuilder,
-  AttachmentBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  EmbedBuilder,
-  MessageFlags,
-  type InteractionEditReplyOptions,
-} from "discord.js";
+import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, type InteractionEditReplyOptions } from "discord.js";
 import { Colors, truncate } from "../core/discord.js";
 import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
@@ -45,7 +37,9 @@ export const random: ModuleFactory = ({ services, cfg }) => {
     if (movie.duration) facts.push(`${Math.round(movie.duration / 60_000)} min`);
     if (movie.contentRating) facts.push(movie.contentRating);
     if (movie.audienceRating ?? movie.rating) facts.push(`★ ${(movie.audienceRating ?? movie.rating)!.toFixed(1)}`);
-    const genres = movie.Genre?.map((g) => g.tag).slice(0, 4).join(", ");
+    const genres = movie.Genre?.map((g) => g.tag)
+      .slice(0, 4)
+      .join(", ");
     if (facts.length) embed.addFields({ name: "Details", value: facts.join(" · "), inline: true });
     if (genres) embed.addFields({ name: "Genres", value: genres, inline: true });
 

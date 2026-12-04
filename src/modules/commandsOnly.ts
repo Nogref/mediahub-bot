@@ -104,7 +104,10 @@ export const commandsOnly: ModuleFactory = ({ cfg, store, client }) => {
     const ch = msg.channel;
     if (!ch.isSendable()) return;
     const note = await ch
-      .send({ content: `${mention(userId)} this channel is just for bot commands, so your message was removed. Type **/** to see them.`, allowedMentions: { users: pingable(userId) } })
+      .send({
+        content: `${mention(userId)} this channel is just for bot commands, so your message was removed. Type **/** to see them.`,
+        allowedMentions: { users: pingable(userId) },
+      })
       .catch(() => null);
     if (note) setTimeout(() => void note.delete().catch(() => undefined), NOTE_LIFETIME_MS).unref();
   }
@@ -135,7 +138,13 @@ export const commandsOnly: ModuleFactory = ({ cfg, store, client }) => {
       for (const msg of recent.values()) {
         if (msg.createdTimestamp < entry.enabledAt) continue;
         if (!(await shouldRemove(msg))) continue;
-        if (await msg.delete().then(() => true).catch(() => false)) n++;
+        if (
+          await msg
+            .delete()
+            .then(() => true)
+            .catch(() => false)
+        )
+          n++;
       }
       if (n) log.info(`commands-only: cleaned up ${n} message(s) posted in ${channelId} while the bot was offline`);
     }
@@ -149,7 +158,8 @@ export const commandsOnly: ModuleFactory = ({ cfg, store, client }) => {
     const mine = me ? channel.permissionsFor(me) : null;
     if (mine) {
       if (!mine.has(PermissionFlagsBits.ViewChannel)) out.push("I can't see this channel. Give me **View Channel** there.");
-      if (!mine.has(PermissionFlagsBits.ManageMessages)) out.push("I need **Manage Messages** here to remove messages. Add it to my role, or to this channel's permissions for me.");
+      if (!mine.has(PermissionFlagsBits.ManageMessages))
+        out.push("I need **Manage Messages** here to remove messages. Add it to my role, or to this channel's permissions for me.");
       if (!mine.has(PermissionFlagsBits.ReadMessageHistory)) out.push("I need **Read Message History** here to clean up after a restart.");
     }
     const everyone = guild ? channel.permissionsFor(guild.roles.everyone) : null;
@@ -211,4 +221,3 @@ export const commandsOnly: ModuleFactory = ({ cfg, store, client }) => {
     },
   };
 };
-

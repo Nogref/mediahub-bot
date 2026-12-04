@@ -36,7 +36,16 @@ function common(app: string, b: Body): InboundEvent[] | undefined {
         },
       ];
     case "HealthRestored":
-      return [{ type: "alert", source: app, level: "ok", title: `${app} health issue resolved`, message: str(b.message), dedupeKey: `${app}:healthok:${str(b.type) ?? str(b.message)}` }];
+      return [
+        {
+          type: "alert",
+          source: app,
+          level: "ok",
+          title: `${app} health issue resolved`,
+          message: str(b.message),
+          dedupeKey: `${app}:healthok:${str(b.type) ?? str(b.message)}`,
+        },
+      ];
     case "DownloadFailure":
     case "ImportFailure":
     case "ManualInteractionRequired":

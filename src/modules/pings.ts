@@ -21,12 +21,11 @@ import { Colors, DiscordCodes, discordErrorCode } from "../core/discord.js";
 import { LiveMessage } from "../core/liveMessage.js";
 import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
-import { OPT_CATEGORIES, visibleCategories, type OptCategory } from "../core/roles.js";
+import { visibleCategories, type OptCategory } from "../core/roles.js";
 import { announcementsOn, setAnnouncements } from "../notify/announce.js";
 import { SETUP } from "./parents.js";
 
-export const ROLE_PERMISSION_HELP =
-  "I need the **Manage Roles** permission, and my role has to sit **above** the ping roles in Server Settings → Roles.";
+export const ROLE_PERMISSION_HELP = "I need the **Manage Roles** permission, and my role has to sit **above** the ping roles in Server Settings → Roles.";
 
 export const pings: ModuleFactory = ({ roles, store, client, bus, cfg }) => {
   const panel = new LiveMessage(client, store, "pings-panel");
@@ -123,7 +122,10 @@ export const pings: ModuleFactory = ({ roles, store, client, bus, cfg }) => {
     if (scope === "e") {
       await i.update({ embeds: [embed(fresh)], components: [buttons("e", fresh)] });
     } else {
-      await i.reply({ content: `${meta.emoji} **${meta.name}** pings are now **${on ? "off" : "on"}** for you. \`/pings\` shows all your settings.`, flags: MessageFlags.Ephemeral });
+      await i.reply({
+        content: `${meta.emoji} **${meta.name}** pings are now **${on ? "off" : "on"}** for you. \`/pings\` shows all your settings.`,
+        flags: MessageFlags.Ephemeral,
+      });
     }
   }
 
@@ -138,7 +140,9 @@ export const pings: ModuleFactory = ({ roles, store, client, bus, cfg }) => {
         name: "pings",
         description: "Post a standalone ping-settings panel (the welcome post has one built in)",
         build: (b) =>
-          b.addChannelOption((o) => o.setName("channel").setDescription("Where to post it").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true)),
+          b.addChannelOption((o) =>
+            o.setName("channel").setDescription("Where to post it").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true),
+          ),
         execute: setupPanel,
       },
       {
@@ -146,7 +150,7 @@ export const pings: ModuleFactory = ({ roles, store, client, bus, cfg }) => {
         parentDescription: SETUP.parentDescription,
         gate: "admin",
         name: "announcements",
-        description: "Post \"new on Plex\" announcements publicly, or not (requests are DMed either way)",
+        description: 'Post "new on Plex" announcements publicly, or not (requests are DMed either way)',
         build: (b) =>
           b.addStringOption((o) =>
             o

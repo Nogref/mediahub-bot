@@ -12,24 +12,97 @@ export function freshState() {
     queue: [],
     history: [
       { id: 1, eventType: "grabbed", date: "2024-01-01T00:00:00Z", sourceTitle: "Heat.1995.1080p.BluRay.x264-OLD", downloadId: "OLDHASH", movieId: 1 },
-      { id: 2, eventType: "downloadFolderImported", date: "2024-01-01T01:00:00Z", sourceTitle: "Heat.1995.1080p.BluRay.x264-OLD", downloadId: "OLDHASH", movieId: 1 },
+      {
+        id: 2,
+        eventType: "downloadFolderImported",
+        date: "2024-01-01T01:00:00Z",
+        sourceTitle: "Heat.1995.1080p.BluRay.x264-OLD",
+        downloadId: "OLDHASH",
+        movieId: 1,
+      },
       // A season pack: Sonarr writes one record per episode.
-      { id: 3, eventType: "grabbed", date: "2024-01-01T00:00:00Z", sourceTitle: "The.Show.S01.1080p-OLDPACK", downloadId: "OLDPACK", seriesId: 5, seasonNumber: 1, episodeId: 501 },
-      { id: 5, eventType: "grabbed", date: "2024-01-01T00:00:00Z", sourceTitle: "The.Show.S01.1080p-OLDPACK", downloadId: "OLDPACK", seriesId: 5, seasonNumber: 1, episodeId: 502 },
-      { id: 4, eventType: "downloadFolderImported", date: "2024-01-01T01:00:00Z", sourceTitle: "The.Show.S01.1080p-OLDPACK", downloadId: "OLDPACK", seriesId: 5, seasonNumber: 1, episodeId: 501 },
-      { id: 6, eventType: "downloadFolderImported", date: "2024-01-01T01:00:00Z", sourceTitle: "The.Show.S01.1080p-OLDPACK", downloadId: "OLDPACK", seriesId: 5, seasonNumber: 1, episodeId: 502 },
+      {
+        id: 3,
+        eventType: "grabbed",
+        date: "2024-01-01T00:00:00Z",
+        sourceTitle: "The.Show.S01.1080p-OLDPACK",
+        downloadId: "OLDPACK",
+        seriesId: 5,
+        seasonNumber: 1,
+        episodeId: 501,
+      },
+      {
+        id: 5,
+        eventType: "grabbed",
+        date: "2024-01-01T00:00:00Z",
+        sourceTitle: "The.Show.S01.1080p-OLDPACK",
+        downloadId: "OLDPACK",
+        seriesId: 5,
+        seasonNumber: 1,
+        episodeId: 502,
+      },
+      {
+        id: 4,
+        eventType: "downloadFolderImported",
+        date: "2024-01-01T01:00:00Z",
+        sourceTitle: "The.Show.S01.1080p-OLDPACK",
+        downloadId: "OLDPACK",
+        seriesId: 5,
+        seasonNumber: 1,
+        episodeId: 501,
+      },
+      {
+        id: 6,
+        eventType: "downloadFolderImported",
+        date: "2024-01-01T01:00:00Z",
+        sourceTitle: "The.Show.S01.1080p-OLDPACK",
+        downloadId: "OLDPACK",
+        seriesId: 5,
+        seasonNumber: 1,
+        episodeId: 502,
+      },
     ],
     movies: [
       {
-        id: 1, title: "Heat", year: 1995, tmdbId: 949, hasFile: true, images: [{ coverType: "poster", remoteUrl: "https://img.example/heat.jpg" }],
+        id: 1,
+        title: "Heat",
+        year: 1995,
+        tmdbId: 949,
+        hasFile: true,
+        images: [{ coverType: "poster", remoteUrl: "https://img.example/heat.jpg" }],
         movieFile: { id: 10, quality: q("Bluray-1080p"), size: 8e9, sceneName: "Heat.1995.1080p.BluRay.x264-OLD" },
       },
       { id: 2, title: "Alien", year: 1979, tmdbId: 348, hasFile: false, monitored: true, isAvailable: true, images: [] },
       { id: 3, title: "Future Film", year: 2027, tmdbId: 999, hasFile: false, monitored: true, isAvailable: false, digitalRelease: "2027-06-01T00:00:00Z" },
     ],
     series: [
-      { id: 5, title: "The Show", year: 2020, tvdbId: 77, tmdbId: 5000, monitored: true, status: "continuing", seasons: [{ seasonNumber: 1, monitored: true }, { seasonNumber: 2, monitored: true }], statistics: { episodeFileCount: 2, episodeCount: 5 }, images: [] },
-      { id: 6, title: "Complete Show", year: 2019, tvdbId: 78, tmdbId: 5001, monitored: true, status: "ended", seasons: [{ seasonNumber: 1, monitored: true }], statistics: { episodeFileCount: 1, episodeCount: 1 }, images: [] },
+      {
+        id: 5,
+        title: "The Show",
+        year: 2020,
+        tvdbId: 77,
+        tmdbId: 5000,
+        monitored: true,
+        status: "continuing",
+        seasons: [
+          { seasonNumber: 1, monitored: true },
+          { seasonNumber: 2, monitored: true },
+        ],
+        statistics: { episodeFileCount: 2, episodeCount: 5 },
+        images: [],
+      },
+      {
+        id: 6,
+        title: "Complete Show",
+        year: 2019,
+        tvdbId: 78,
+        tmdbId: 5001,
+        monitored: true,
+        status: "ended",
+        seasons: [{ seasonNumber: 1, monitored: true }],
+        statistics: { episodeFileCount: 1, episodeCount: 1 },
+        images: [],
+      },
     ],
     episodes: [
       { id: 501, seriesId: 5, seasonNumber: 1, episodeNumber: 1, title: "Pilot", hasFile: true, episodeFileId: 51, airDateUtc: "2020-01-01T00:00:00Z" },
@@ -61,10 +134,7 @@ export function freshState() {
         rel("The.Show.S01E01.720p.WEB-D", 5, 1e9, 4),
         { ...rel("The.Show.S01.1080p-PACK", 10, 6e9, 40), fullSeason: true },
       ],
-      season: [
-        { ...rel("The.Show.S01.1080p-NEWPACK", 10, 6e9, 40), fullSeason: true },
-        rel("The.Show.S01E01.1080p.WEB-A", 10, 2e9, 30),
-      ],
+      season: [{ ...rel("The.Show.S01.1080p-NEWPACK", 10, 6e9, 40), fullSeason: true }, rel("The.Show.S01E01.1080p.WEB-A", 10, 2e9, 30)],
     },
     /** What a search finds: episode id / movie id → release title (missing = nothing out there). */
     findable: { episodes: {}, packs: {}, movies: {} },
@@ -153,15 +223,25 @@ export async function startArrMock() {
       const base = app === "radarr" ? { movieId: 1 } : { seriesId: 5, seasonNumber: 1 };
       s.history.push({ id: s.nextId++, eventType: "grabbed", date: new Date().toISOString(), sourceTitle: found.title, downloadId, ...base });
       s.queue.push({
-        id: s.nextId++, app, downloadId, title: found.title, ...base,
-        trackedDownloadState: "downloading", trackedDownloadStatus: "ok", status: "downloading", statusMessages: [], size: found.size, sizeleft: found.size / 2,
+        id: s.nextId++,
+        app,
+        downloadId,
+        title: found.title,
+        ...base,
+        trackedDownloadState: "downloading",
+        trackedDownloadStatus: "ok",
+        status: "downloading",
+        statusMessages: [],
+        size: found.size,
+        sizeleft: found.size / 2,
       });
       return send(200, found);
     }
     if (r === "/release" && m === "GET") {
       if (app === "radarr" && s.fallback.movies[qp.movieId]) return send(200, s.fallback.movies[qp.movieId]);
       if (app === "sonarr" && qp.episodeId && s.fallback.episodes[qp.episodeId]) return send(200, s.fallback.episodes[qp.episodeId]);
-      if (app === "sonarr" && !qp.episodeId && s.fallback.seasons[`${qp.seriesId}:${qp.seasonNumber}`]) return send(200, s.fallback.seasons[`${qp.seriesId}:${qp.seasonNumber}`]);
+      if (app === "sonarr" && !qp.episodeId && s.fallback.seasons[`${qp.seriesId}:${qp.seasonNumber}`])
+        return send(200, s.fallback.seasons[`${qp.seriesId}:${qp.seasonNumber}`]);
       if (app === "radarr") return send(200, qp.movieId === "1" ? s.releases.movie : []);
       return send(200, qp.episodeId ? s.releases.episode : s.releases.season);
     }
@@ -172,7 +252,8 @@ export async function startArrMock() {
       ...(app === "sonarr" && x.seriesId ? { series: s.series.find((se) => se.id === x.seriesId) } : {}),
       ...(app === "sonarr" && x.episodeId ? { episode: s.episodes.find((e) => e.id === x.episodeId) } : {}),
     });
-    if (r === "/queue" && m === "GET") return send(200, { page: 1, totalRecords: s.queue.length, records: s.queue.filter((x) => x.app === app).map(withItems) });
+    if (r === "/queue" && m === "GET")
+      return send(200, { page: 1, totalRecords: s.queue.length, records: s.queue.filter((x) => x.app === app).map(withItems) });
     if (r === "/history" && m === "GET") {
       const mine = s.history.filter((h) => (app === "radarr" ? h.movieId : h.seriesId)).sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
       return send(200, { page: 1, records: mine.map(withItems) });
@@ -180,18 +261,38 @@ export async function startArrMock() {
     if (r === "/calendar") {
       const from = Date.parse(qp.start);
       const to = Date.parse(qp.end);
-      if (app === "sonarr") return send(200, s.episodes.filter((e) => Date.parse(e.airDateUtc) >= from && Date.parse(e.airDateUtc) <= to).map((e) => ({ ...e, series: s.series.find((se) => se.id === e.seriesId) })));
-      return send(200, s.movies.filter((mv) => ["inCinemas", "digitalRelease", "physicalRelease"].some((k) => mv[k] && Date.parse(mv[k]) >= from && Date.parse(mv[k]) <= to)));
+      if (app === "sonarr")
+        return send(
+          200,
+          s.episodes
+            .filter((e) => Date.parse(e.airDateUtc) >= from && Date.parse(e.airDateUtc) <= to)
+            .map((e) => ({ ...e, series: s.series.find((se) => se.id === e.seriesId) })),
+        );
+      return send(
+        200,
+        s.movies.filter((mv) => ["inCinemas", "digitalRelease", "physicalRelease"].some((k) => mv[k] && Date.parse(mv[k]) >= from && Date.parse(mv[k]) <= to)),
+      );
     }
-    if (r === "/movie/lookup") return send(200, s.movies.filter((mv) => mv.title.toLowerCase().includes(String(qp.term).toLowerCase())));
-    if (r === "/series/lookup") return send(200, s.series.filter((se) => se.title.toLowerCase().includes(String(qp.term).toLowerCase())));
+    if (r === "/movie/lookup")
+      return send(
+        200,
+        s.movies.filter((mv) => mv.title.toLowerCase().includes(String(qp.term).toLowerCase())),
+      );
+    if (r === "/series/lookup")
+      return send(
+        200,
+        s.series.filter((se) => se.title.toLowerCase().includes(String(qp.term).toLowerCase())),
+      );
     if (/^\/series\/\d+$/.test(r) && m === "PUT") {
       const i = s.series.findIndex((x) => x.id === Number(r.split("/")[2]));
       s.series[i] = parsed;
       return send(202, parsed);
     }
     if (r === "/queue/details") {
-      return send(200, s.queue.filter((x) => x.app === app && (!qp.movieId || x.movieId === Number(qp.movieId)) && (!qp.seriesId || x.seriesId === Number(qp.seriesId))));
+      return send(
+        200,
+        s.queue.filter((x) => x.app === app && (!qp.movieId || x.movieId === Number(qp.movieId)) && (!qp.seriesId || x.seriesId === Number(qp.seriesId))),
+      );
     }
     if (r.startsWith("/queue/") && m === "DELETE") {
       const id = Number(r.split("/")[2]);
@@ -203,7 +304,10 @@ export async function startArrMock() {
       return send(200, s.history.filter((h) => (app === "radarr" ? h.movieId : h.seriesId) && Date.parse(h.date) >= since).map(withItems));
     }
     if (r === "/history/movie" || r === "/history/series") {
-      return send(200, s.history.filter((h) => (app === "radarr" ? h.movieId === Number(qp.movieId) : h.seriesId === Number(qp.seriesId))));
+      return send(
+        200,
+        s.history.filter((h) => (app === "radarr" ? h.movieId === Number(qp.movieId) : h.seriesId === Number(qp.seriesId))),
+      );
     }
     if (r.startsWith("/history/failed/") && m === "POST") return send(200, {});
     if (r === "/command" && m === "POST") {
@@ -231,7 +335,11 @@ export async function startArrMock() {
       s.tagged.push({ app, seriesIds: parsed.seriesIds, tags: parsed.tags, applyTags: parsed.applyTags });
       return send(202, {});
     }
-    if (r === "/tag" && m === "GET") return send(200, s.tags.filter((t) => t.app === app));
+    if (r === "/tag" && m === "GET")
+      return send(
+        200,
+        s.tags.filter((t) => t.app === app),
+      );
     if (r === "/tag" && m === "POST") {
       const t = { id: s.nextId++, label: parsed.label, app };
       s.tags.push(t);
@@ -256,10 +364,26 @@ export async function startArrMock() {
 
     // Sonarr library
     if (r === "/series") return send(200, qp.tvdbId ? s.series.filter((x) => x.tvdbId === Number(qp.tvdbId)) : s.series);
-    if (r.startsWith("/series/")) return send(200, s.series.find((x) => x.id === Number(r.split("/")[2])));
-    if (r === "/episode") return send(200, s.episodes.filter((e) => e.seriesId === Number(qp.seriesId) && (qp.seasonNumber === undefined || e.seasonNumber === Number(qp.seasonNumber))));
-    if (/^\/episode\/\d+$/.test(r)) return send(200, s.episodes.find((e) => e.id === Number(r.split("/")[2])));
-    if (r === "/episodefile") return send(200, s.episodeFiles.filter((f) => f.seriesId === Number(qp.seriesId)));
+    if (r.startsWith("/series/"))
+      return send(
+        200,
+        s.series.find((x) => x.id === Number(r.split("/")[2])),
+      );
+    if (r === "/episode")
+      return send(
+        200,
+        s.episodes.filter((e) => e.seriesId === Number(qp.seriesId) && (qp.seasonNumber === undefined || e.seasonNumber === Number(qp.seasonNumber))),
+      );
+    if (/^\/episode\/\d+$/.test(r))
+      return send(
+        200,
+        s.episodes.find((e) => e.id === Number(r.split("/")[2])),
+      );
+    if (r === "/episodefile")
+      return send(
+        200,
+        s.episodeFiles.filter((f) => f.seriesId === Number(qp.seriesId)),
+      );
     if (r === "/episodefile/bulk" && m === "DELETE") {
       const ids = new Set(parsed.episodeFileIds);
       s.episodeFiles = s.episodeFiles.filter((f) => !ids.has(f.id));
@@ -275,7 +399,19 @@ export async function startArrMock() {
     for (const itemId of itemIds) {
       const ids = app === "radarr" ? { movieId: itemId } : { seriesId: base.seriesId, seasonNumber: base.seasonNumber, episodeId: itemId };
       s.history.push({ id: s.nextId++, eventType: "grabbed", date: new Date().toISOString(), sourceTitle: title, downloadId, ...ids });
-      s.queue.push({ id: s.nextId++, app, downloadId, title, ...ids, trackedDownloadState: "downloading", trackedDownloadStatus: "ok", status: "downloading", statusMessages: [], size: 2e9, sizeleft: 1.5e9 });
+      s.queue.push({
+        id: s.nextId++,
+        app,
+        downloadId,
+        title,
+        ...ids,
+        trackedDownloadState: "downloading",
+        trackedDownloadStatus: "ok",
+        status: "downloading",
+        statusMessages: [],
+        size: 2e9,
+        sizeleft: 1.5e9,
+      });
     }
   }
   function runSearch(app, cmd) {
@@ -289,8 +425,16 @@ export async function startArrMock() {
     }
     if (cmd.name === "SeasonSearch") {
       const pack = f.packs[`${cmd.seriesId}:${cmd.seasonNumber}`];
-      const eps = s.episodes.filter((e) => e.seriesId === cmd.seriesId && e.seasonNumber === cmd.seasonNumber && !e.hasFile && e.airDateUtc < new Date().toISOString());
-      if (pack) grab(app, pack, { seriesId: cmd.seriesId, seasonNumber: cmd.seasonNumber }, eps.map((e) => e.id));
+      const eps = s.episodes.filter(
+        (e) => e.seriesId === cmd.seriesId && e.seasonNumber === cmd.seasonNumber && !e.hasFile && e.airDateUtc < new Date().toISOString(),
+      );
+      if (pack)
+        grab(
+          app,
+          pack,
+          { seriesId: cmd.seriesId, seasonNumber: cmd.seasonNumber },
+          eps.map((e) => e.id),
+        );
     }
   }
 
@@ -316,7 +460,15 @@ export async function startArrMock() {
         if (!any) continue;
       }
       s.queue = s.queue.filter((x) => x !== item);
-      s.history.push({ id: s.nextId++, eventType: "downloadFolderImported", date: new Date().toISOString(), sourceTitle: item.title, downloadId: item.downloadId, movieId: item.movieId, seriesId: item.seriesId });
+      s.history.push({
+        id: s.nextId++,
+        eventType: "downloadFolderImported",
+        date: new Date().toISOString(),
+        sourceTitle: item.title,
+        downloadId: item.downloadId,
+        movieId: item.movieId,
+        seriesId: item.seriesId,
+      });
     }
   }
 
@@ -360,7 +512,15 @@ export async function startArrMock() {
     failDownload(title) {
       const item = s.queue.find((x) => x.title === title);
       s.queue = s.queue.filter((x) => x !== item);
-      s.history.push({ id: s.nextId++, eventType: "downloadFailed", date: new Date().toISOString(), sourceTitle: title, downloadId: item.downloadId, movieId: item.movieId, seriesId: item.seriesId });
+      s.history.push({
+        id: s.nextId++,
+        eventType: "downloadFailed",
+        date: new Date().toISOString(),
+        sourceTitle: title,
+        downloadId: item.downloadId,
+        movieId: item.movieId,
+        seriesId: item.seriesId,
+      });
     },
     close: () => new Promise((r) => server.close(r)),
   };

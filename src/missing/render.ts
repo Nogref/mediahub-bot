@@ -82,7 +82,11 @@ const END_TEXT: Record<string, (j: MissingJob) => { title: string; color: number
   }),
   failed: () => ({ title: "⚠️ Couldn't finish", color: Colors.bad, body: "Something went wrong getting these. I've let the admins know." }),
   cancelled: () => ({ title: "🛑 Cancelled", color: Colors.muted, body: "Stopped. Anything that already finished is still on Plex." }),
-  denied: (j) => ({ title: "🚫 Not approved", color: Colors.muted, body: `An admin didn't approve this one${j.outcome ? ` (${truncate(j.outcome, 200)})` : ""}.` }),
+  denied: (j) => ({
+    title: "🚫 Not approved",
+    color: Colors.muted,
+    body: `An admin didn't approve this one${j.outcome ? ` (${truncate(j.outcome, 200)})` : ""}.`,
+  }),
 };
 
 export function trackerEmbed(j: MissingJob): EmbedBuilder {
@@ -125,7 +129,13 @@ export function trackerPayload(j: MissingJob) {
 
 /** Only edit the member's card when something they'd see changed. */
 export function trackerSignature(j: MissingJob): string {
-  return [j.state, ...j.items.map((i) => `${i.state}${i.progress === undefined ? "" : Math.floor(i.progress / 5)}${i.queueStatus ?? ""}${i.eta ? Math.floor(Date.parse(i.eta) / 300_000) : ""}`)].join("|");
+  return [
+    j.state,
+    ...j.items.map(
+      (i) =>
+        `${i.state}${i.progress === undefined ? "" : Math.floor(i.progress / 5)}${i.queueStatus ?? ""}${i.eta ? Math.floor(Date.parse(i.eta) / 300_000) : ""}`,
+    ),
+  ].join("|");
 }
 
 // ---- admin log ------------------------------------------------------------------------------
@@ -144,7 +154,15 @@ const LOG_STATE: Record<MissingState, string> = {
 export function logEmbed(j: MissingJob): EmbedBuilder {
   const c = counts(j);
   const e = new EmbedBuilder()
-    .setColor(j.state === "done" ? Colors.ok : j.state === "partial" || j.state === "awaiting_approval" ? Colors.warn : ENDED.includes(j.state) && j.state !== "cancelled" ? Colors.bad : Colors.info)
+    .setColor(
+      j.state === "done"
+        ? Colors.ok
+        : j.state === "partial" || j.state === "awaiting_approval"
+          ? Colors.warn
+          : ENDED.includes(j.state) && j.state !== "cancelled"
+            ? Colors.bad
+            : Colors.info,
+    )
     .setTitle(truncate(`🔎 Missing #${j.id} · ${j.target.label}`, 256))
     .setDescription(`**${LOG_STATE[j.state]}**${j.outcome ? `\n${j.outcome}` : ""}`)
     .addFields(
@@ -164,7 +182,17 @@ export function logEmbed(j: MissingJob): EmbedBuilder {
     )
     .setFooter({ text: `${j.target.app} · ${j.phase === "fallback" ? "trying other qualities" : (j.phase ?? "not started")} · id ${j.id}` })
     .setTimestamp(new Date(j.updatedAt));
-  if (j.events.length) e.addFields({ name: "Timeline", value: truncate(j.events.slice(-8).map((ev) => `${t(ev.at, "t")} ${ev.text}`).join("\n"), 1024) });
+  if (j.events.length)
+    e.addFields({
+      name: "Timeline",
+      value: truncate(
+        j.events
+          .slice(-8)
+          .map((ev) => `${t(ev.at, "t")} ${ev.text}`)
+          .join("\n"),
+        1024,
+      ),
+    });
   if (j.target.posterUrl) e.setThumbnail(j.target.posterUrl);
   return e;
 }
@@ -179,6 +207,7 @@ export function logButtons(j: MissingJob): ActionRowBuilder<ButtonBuilder>[] {
   } else if (!ENDED.includes(j.state)) {
     row.addComponents(new ButtonBuilder().setCustomId(`msl:cancel:${j.id}`).setLabel("Cancel").setEmoji("🛑").setStyle(ButtonStyle.Secondary));
   }
-  if (!j.bypassLimits) row.addComponents(new ButtonBuilder().setCustomId(`rdl:ban:${j.discordUserId}`).setLabel("Ban requester").setEmoji("🚫").setStyle(ButtonStyle.Danger));
+  if (!j.bypassLimits)
+    row.addComponents(new ButtonBuilder().setCustomId(`rdl:ban:${j.discordUserId}`).setLabel("Ban requester").setEmoji("🚫").setStyle(ButtonStyle.Danger));
   return row.components.length ? [row] : [];
 }

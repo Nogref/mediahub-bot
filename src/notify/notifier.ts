@@ -142,7 +142,14 @@ export class Notifier {
     else if (fresh.length > 1) embeds.push(renderSummary(fresh));
     if (alerts.length) embeds.push(renderAlerts(alerts));
     // Opt-in role pings for the categories in this batch.
-    const roleIds = [...new Set(fresh.map((it) => categoryOf(it.event)).map((c) => this.roles?.get(c)).filter((r): r is string => Boolean(r)))];
+    const roleIds = [
+      ...new Set(
+        fresh
+          .map((it) => categoryOf(it.event))
+          .map((c) => this.roles?.get(c))
+          .filter((r): r is string => Boolean(r)),
+      ),
+    ];
     const content = roleIds.map((r) => `<@&${r}>`).join(" ");
     if (!embeds.length && !content) return;
     try {

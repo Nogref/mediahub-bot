@@ -16,7 +16,16 @@ function setup(channels = { suggestions: "c-sug", admin: "c-admin" }) {
   const store = new Store(cfg.dataDir);
   const client = fakeClient();
   const access = new Access(cfg);
-  const ctx = { cfg, store, client, services: {}, notifier: new Notifier(client, store, cfg, new RoleDirectory(store, cfg)), roles: new RoleDirectory(store, cfg), access, bus: new EventEmitter() };
+  const ctx = {
+    cfg,
+    store,
+    client,
+    services: {},
+    notifier: new Notifier(client, store, cfg, new RoleDirectory(store, cfg)),
+    roles: new RoleDirectory(store, cfg),
+    access,
+    bus: new EventEmitter(),
+  };
   const registry = new Registry([suggestions(ctx)], cfg, access);
   return { cfg, store, client, registry };
 }
@@ -30,13 +39,24 @@ async function slash(registry, name, sub, options = {}, extra = {}) {
 }
 async function modal(registry, customId, values, extra = {}) {
   const i = fakeInteraction({ customId, ...extra });
-  Object.assign(i, base, { isChatInputCommand: () => false, isMessageComponent: () => false, isModalSubmit: () => true, fields: { getTextInputValue: (k) => values[k] ?? "" } });
+  Object.assign(i, base, {
+    isChatInputCommand: () => false,
+    isMessageComponent: () => false,
+    isModalSubmit: () => true,
+    fields: { getTextInputValue: (k) => values[k] ?? "" },
+  });
   await registry.handle(i);
   return i;
 }
 async function click(registry, customId, extra = {}, values) {
   const i = fakeInteraction({ customId, ...extra });
-  Object.assign(i, base, { values, isChatInputCommand: () => false, isMessageComponent: () => true, isModalSubmit: () => false, isStringSelectMenu: () => !!values });
+  Object.assign(i, base, {
+    values,
+    isChatInputCommand: () => false,
+    isMessageComponent: () => true,
+    isModalSubmit: () => false,
+    isStringSelectMenu: () => !!values,
+  });
   await registry.handle(i);
   return i;
 }

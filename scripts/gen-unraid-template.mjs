@@ -21,7 +21,8 @@ const raw = `https://raw.githubusercontent.com/${OWNER}/${REPO}/main`;
 const REQUIRED = new Set([]);
 const SKIP = new Set(["DATA_DIR"]); // fixed to the /data path mapping below
 // Shown by default; everything else sits behind Unraid's "Show more settings".
-const ALWAYS = /^(DISCORD_TOKEN|GUILD_ID|ADMIN_ROLE_ID|INVITER_ROLE_ID|[A-Z_]+_CHANNEL_ID|WEBHOOK_SECRET|[A-Z]+_URL|[A-Z]+_API_KEY|PLEX_TOKEN|OPENWEBUI_MODEL|AI_[A-Z]+_TOOL_IDS|AI_BOT_TOOLS_URL|SMTP_(HOST|USER|PASSWORD|FROM)|ADMIN_EMAIL|NTFY_TOPIC|BOT_PUBLIC_URL)$/;
+const ALWAYS =
+  /^(DISCORD_TOKEN|GUILD_ID|ADMIN_ROLE_ID|INVITER_ROLE_ID|[A-Z_]+_CHANNEL_ID|WEBHOOK_SECRET|[A-Z]+_URL|[A-Z]+_API_KEY|PLEX_TOKEN|OPENWEBUI_MODEL|AI_[A-Z]+_TOOL_IDS|AI_BOT_TOOLS_URL|SMTP_(HOST|USER|PASSWORD|FROM)|ADMIN_EMAIL|NTFY_TOPIC|BOT_PUBLIC_URL)$/;
 const MASK = /(TOKEN|KEY|SECRET|PASSWORD)$/;
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

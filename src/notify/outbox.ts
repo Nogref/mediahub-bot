@@ -17,12 +17,19 @@ import { request } from "../core/http.js";
 import { log } from "../core/logger.js";
 import { isWebUser } from "../core/people.js";
 import { TtlCache } from "../core/ttlCache.js";
+import { escapeHtml } from "../core/util.js";
 
 export type { AlertLevel };
 
 const RANK: Record<AlertLevel, number> = { info: 0, ok: 1, warn: 2, error: 3, action: 4 };
 const ICON: Record<AlertLevel, string> = { info: "ℹ️", ok: "✅", warn: "⚠️", error: "🚨", action: "✋" };
-const NTFY_TAG: Record<AlertLevel, string> = { info: "information_source", ok: "white_check_mark", warn: "warning", error: "rotating_light", action: "raised_hand" };
+const NTFY_TAG: Record<AlertLevel, string> = {
+  info: "information_source",
+  ok: "white_check_mark",
+  warn: "warning",
+  error: "rotating_light",
+  action: "raised_hand",
+};
 const NTFY_PRIORITY: Record<AlertLevel, number> = { info: 2, ok: 2, warn: 3, error: 4, action: 4 };
 const ALERT_DEDUPE_MS = 30 * 60_000;
 const PERSON_DEDUPE_MS = 2 * 60_000;
@@ -158,7 +165,8 @@ export class Outbox {
     }
     const { emailLevel, pushLevel, digestMinutes } = this.d.cfg.alerts;
     const topic = this.d.cfg.ntfy?.topic;
-    if (topic && RANK[note.level] >= RANK[pushLevel]) void this.push(topic, note).catch((err) => log.warn(`outbox: push to ntfy failed: ${(err as Error).message}`));
+    if (topic && RANK[note.level] >= RANK[pushLevel])
+      void this.push(topic, note).catch((err) => log.warn(`outbox: push to ntfy failed: ${(err as Error).message}`));
     const to = this.d.cfg.email?.adminTo ?? [];
     if (this.mailer && to.length && RANK[note.level] >= RANK[emailLevel]) {
       this.digest.push(note);
@@ -208,9 +216,9 @@ export class Outbox {
       tags: [NTFY_TAG[level]],
       markdown: true,
       click: note.link,
-      actions: (note.actions ?? []).slice(0, 3).map((a) =>
-        a.post ? { action: "http", label: a.label, url: a.url, method: "POST", clear: true } : { action: "view", label: a.label, url: a.url },
-      ),
+      actions: (note.actions ?? [])
+        .slice(0, 3)
+        .map((a) => (a.post ? { action: "http", label: a.label, url: a.url, method: "POST", clear: true } : { action: "view", label: a.label, url: a.url })),
     };
     await request("ntfy", `${n.url}/`, {
       method: "POST",
@@ -280,8 +288,17 @@ export class Outbox {
     if (push) ok = (await this.push(topic!, note).catch((err) => (log.warn(`outbox: personal push failed: ${(err as Error).message}`), false))) || ok;
     if (email) {
       const subject = note.title ? plain(note.title) : firstLine(note.text);
-      const html = page(this.name(), `${note.title ? `<h2 style="margin:0 0 12px;font-size:18px">${esc(plain(note.title))}</h2>` : ""}<div>${mdHtml(note.text)}</div>${note.link ? button("Open", note.link) : ""}`);
-      ok = (await this.mail(address!, subject, `${note.title ? `${plain(note.title)}\n\n` : ""}${plainMarkdown(note.text)}${note.link ? `\n\n${note.link}` : ""}`, html)) || ok;
+      const html = page(
+        this.name(),
+        `${note.title ? `<h2 style="margin:0 0 12px;font-size:18px">${esc(plain(note.title))}</h2>` : ""}<div>${mdHtml(note.text)}</div>${note.link ? button("Open", note.link) : ""}`,
+      );
+      ok =
+        (await this.mail(
+          address!,
+          subject,
+          `${note.title ? `${plain(note.title)}\n\n` : ""}${plainMarkdown(note.text)}${note.link ? `\n\n${note.link}` : ""}`,
+          html,
+        )) || ok;
     }
     return ok;
   }
@@ -378,12 +395,19 @@ function when(ms: number, style?: string): string {
   if (style === "R" || !style) {
     const diff = ms - Date.now();
     const abs = Math.abs(diff);
-    const unit = abs < 3_600_000 ? [Math.max(1, Math.round(abs / 60_000)), "minute"] : abs < 86_400_000 ? [Math.round(abs / 3_600_000), "hour"] : [Math.round(abs / 86_400_000), "day"];
+    const unit =
+      abs < 3_600_000
+        ? [Math.max(1, Math.round(abs / 60_000)), "minute"]
+        : abs < 86_400_000
+          ? [Math.round(abs / 3_600_000), "hour"]
+          : [Math.round(abs / 86_400_000), "day"];
     const words = `${unit[0]} ${unit[1]}${unit[0] === 1 ? "" : "s"}`;
     return diff >= 0 ? `in ${words}` : `${words} ago`;
   }
   const d = new Date(ms);
-  return style === "t" || style === "T" ? d.toISOString().slice(11, 16) + " UTC" : d.toISOString().slice(0, 10) + (style === "d" || style === "D" ? "" : ` ${d.toISOString().slice(11, 16)} UTC`);
+  return style === "t" || style === "T"
+    ? d.toISOString().slice(11, 16) + " UTC"
+    : d.toISOString().slice(0, 10) + (style === "d" || style === "D" ? "" : ` ${d.toISOString().slice(11, 16)} UTC`);
 }
 
 /** Markdown stripped for a subject line. */
@@ -419,7 +443,7 @@ function noteHtml(n: AdminNote): string {
   return `${head}${src}${body}${btns ? `<div style="margin-top:12px">${btns}</div>` : ""}`;
 }
 
-export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const esc = escapeHtml;
 
 /** Just enough Markdown for our own messages: bold, italics, code, links, quotes, lines. */
 export function mdHtml(s: string): string {

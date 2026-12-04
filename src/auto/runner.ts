@@ -128,7 +128,8 @@ export class AutoRunner {
     try {
       const r = await j.run(manual);
       this.save(key, { lastRun: Date.now(), summary: r?.summary ?? (r ? r.title : "nothing to do"), error: undefined });
-      if (r && r.lines.length && !r.quiet) await this.report(j, r).catch((err) => log.warn(`auto: couldn't send the ${j.name} report: ${(err as Error).message}`));
+      if (r && r.lines.length && !r.quiet)
+        await this.report(j, r).catch((err) => log.warn(`auto: couldn't send the ${j.name} report: ${(err as Error).message}`));
       return r;
     } catch (err) {
       const msg = (err as Error).message;

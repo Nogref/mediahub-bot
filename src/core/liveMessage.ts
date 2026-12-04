@@ -8,6 +8,7 @@ import type { Client, Message, MessageCreateOptions, MessageEditOptions, Sendabl
 import type { Store } from "./db.js";
 import { DiscordCodes, discordErrorCode } from "./discord.js";
 import { log } from "./logger.js";
+import { sendableChannel } from "./discord.js";
 
 export type LivePayload = Pick<MessageCreateOptions, "content" | "embeds" | "components" | "files" | "allowedMentions">;
 
@@ -34,9 +35,8 @@ export class LiveMessage {
     return l ? `https://discord.com/channels/${guildId}/${l.channelId}/${l.messageId}` : undefined;
   }
 
-  private async channel(id: string): Promise<SendableChannels | undefined> {
-    const ch = await this.client.channels.fetch(id).catch(() => null);
-    return ch?.isSendable() ? (ch as SendableChannels) : undefined;
+  private channel(id: string): Promise<SendableChannels | undefined> {
+    return sendableChannel(this.client, id);
   }
 
   /** Posts a new message in `channelId` and makes it the live one (the old one is deleted). */

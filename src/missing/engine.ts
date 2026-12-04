@@ -11,9 +11,9 @@
  * an admin. One tick every 30 seconds; everything is persisted, so restarts
  * are harmless.
  */
-import type { Client, SendableChannels } from "discord.js";
-import type { Config } from "../config.js";
-import { dm, truncate } from "../core/discord.js";
+import type { Client } from "discord.js";
+import { type Config, logChannelOf } from "../config.js";
+import { dm, truncate, sendableChannel } from "../core/discord.js";
 import { ApiError } from "../core/http.js";
 import { log } from "../core/logger.js";
 import type { ArrApi } from "../redownload/arr.js";
@@ -21,8 +21,8 @@ import { friendlyQuality } from "../redownload/tracker.js";
 import { ENDED, logButtons, logEmbed, trackerPayload, trackerSignature } from "./render.js";
 import type { ItemState, MissingItem, MissingJob, MissingState, MissingStore } from "./store.js";
 import { mention, pingable, isWebUser, onWebsite } from "../core/people.js";
-
-type Json = Record<string, any>;
+import type { Json } from "../core/util.js";
+import { repeat } from "../core/util.js";
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -51,7 +51,8 @@ const RESOLUTION_ORDER = [1080, 720, 2160, 576, 480];
  */
 export function pickFallback(releases: Json[], kind: keyof typeof MIN_SIZE): Json | undefined {
   const text = (x: any) => (typeof x === "string" ? x : (x?.reason ?? x?.message ?? String(x)));
-  const resOf = (r: Json) => Number(r.quality?.quality?.resolution) || Number(String(r.quality?.quality?.name ?? "").match(/(2160|1080|720|576|480)p/)?.[1]) || 0;
+  const resOf = (r: Json) =>
+    Number(r.quality?.quality?.resolution) || Number(String(r.quality?.quality?.name ?? "").match(/(2160|1080|720|576|480)p/)?.[1]) || 0;
   const rank = (r: Json) => {
     const i = RESOLUTION_ORDER.indexOf(resOf(r));
     return i === -1 ? RESOLUTION_ORDER.length : i;
@@ -79,20 +80,22 @@ interface Editable {
 }
 
 export class MissingEngine {
-  private timer?: NodeJS.Timeout;
+  private stopTimer?: () => void;
   private busy = new Set<number>();
   private replies = new Map<number, { i: Editable; at: number; header: string }>();
   private shown = new Map<number, string>();
 
   constructor(private readonly d: MissingDeps) {}
 
+  /** Checks everything that's due every `intervalMs` (a slow pass delays the next one, never overlaps it). Safe to call twice. */
   start(intervalMs = 30 * SEC) {
-    this.timer = setInterval(() => void this.tickAll(), intervalMs);
+    this.stopTimer ??= repeat("missing: checking", intervalMs, () => this.tickAll());
     setTimeout(() => void this.tickAll(), 5000).unref();
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    this.stopTimer?.();
+    this.stopTimer = undefined;
   }
 
   async tickAll() {
@@ -192,7 +195,10 @@ export class MissingEngine {
     const ungrabbed = j.items.filter((i) => i.state === "searching");
     if (j.phase === "season" && ungrabbed.length) {
       // No season pack (or it didn't cover everything): try the episodes one by one.
-      await this.event(j, `↪️ No season pack for ${ungrabbed.length === j.items.length ? "the season" : `${ungrabbed.length} episodes`}; trying them one by one`);
+      await this.event(
+        j,
+        `↪️ No season pack for ${ungrabbed.length === j.items.length ? "the season" : `${ungrabbed.length} episodes`}; trying them one by one`,
+      );
       return this.startSearch(
         j,
         ungrabbed.map((i) => i.id),
@@ -203,7 +209,9 @@ export class MissingEngine {
       // Nothing in the quality profile: rather than leave them with nothing, look at other qualities.
       j.phase = "fallback";
       j.fallbackQueue = ungrabbed.map((i) => i.id);
-      for (const it of ungrabbed) it.message = String(cmd.status ?? "").toLowerCase() === "failed" ? `search failed: ${truncate(String(cmd.message ?? cmd.exception ?? ""), 80)}` : undefined;
+      for (const it of ungrabbed)
+        it.message =
+          String(cmd.status ?? "").toLowerCase() === "failed" ? `search failed: ${truncate(String(cmd.message ?? cmd.exception ?? ""), 80)}` : undefined;
       await this.event(j, `🔄 Nothing in the usual quality for ${ungrabbed.map((i) => i.label.split(" ·")[0]).join(", ")}; trying other qualities`);
       return;
     }
@@ -238,7 +246,11 @@ export class MissingEngine {
       j.fallbackSeasonTried = true;
       const rels = await a.call<Json[]>(`/release`, { query: { seriesId: t.seriesId, seasonNumber: t.seasonNumber }, timeoutMs: 120_000 });
       const pack = pickFallback(rels, "season");
-      if (pack) await take(pack, j.items.filter((i) => i.state === "searching"));
+      if (pack)
+        await take(
+          pack,
+          j.items.filter((i) => i.state === "searching"),
+        );
     }
 
     for (const id of [...j.fallbackQueue].slice(0, FALLBACK_PER_TICK)) {
@@ -282,7 +294,9 @@ export class MissingEngine {
       let tagId = this.tagIds.get(j.target.app);
       if (tagId === undefined) {
         const tags = await a.call<Json[]>(`/tag`);
-        tagId = tags.find((x) => String(x.label).toLowerCase() === OFF_PROFILE_TAG)?.id ?? (await a.call<Json>(`/tag`, { method: "POST", body: { label: OFF_PROFILE_TAG } })).id;
+        tagId =
+          tags.find((x) => String(x.label).toLowerCase() === OFF_PROFILE_TAG)?.id ??
+          (await a.call<Json>(`/tag`, { method: "POST", body: { label: OFF_PROFILE_TAG } })).id;
         this.tagIds.set(j.target.app, tagId!);
       }
       if (j.target.kind === "movie") await a.call(`/movie/editor`, { method: "PUT", body: { movieIds: [j.target.movieId], tags: [tagId], applyTags: "add" } });
@@ -296,11 +310,11 @@ export class MissingEngine {
   private async alertOffProfile(j: MissingJob, items: MissingItem[]) {
     const id = this.logChannelId();
     if (!id) return;
-    const ch = await this.d.client.channels.fetch(id).catch(() => null);
-    if (!ch?.isSendable()) return;
+    const ch = await sendableChannel(this.d.client, id);
+    if (!ch) return;
     const app = j.target.app === "sonarr" ? "Sonarr" : "Radarr";
     const lines = items.map((i) => `• ${i.label}: **${i.offProfile!.quality}** (\`${truncate(i.offProfile!.release, 90)}\`)`);
-    await (ch as SendableChannels)
+    await ch
       .send({
         content: truncate(
           `🟠 **${j.target.label}** (asked for by ${mention(j.discordUserId)}): nothing was out there in your quality profile, so I grabbed another quality to get it on Plex now:\n${lines.join("\n")}\n` +
@@ -437,7 +451,8 @@ export class MissingEngine {
           .call<Json[]>(j.target.kind === "movie" ? `/queue/details?movieId=${j.target.movieId}` : `/queue/details?seriesId=${j.target.seriesId}`)
           .catch(() => [] as Json[]);
         const ours = new Set(j.items.filter((i) => i.state === "downloading" && i.downloadId).map((i) => i.downloadId));
-        for (const q of queue.filter((x) => ours.has(x.downloadId))) await a.call(`/queue/${q.id}`, { method: "DELETE", query: { removeFromClient: true, blocklist: false } }).catch(() => undefined);
+        for (const q of queue.filter((x) => ours.has(x.downloadId)))
+          await a.call(`/queue/${q.id}`, { method: "DELETE", query: { removeFromClient: true, blocklist: false } }).catch(() => undefined);
       }
       await this.finish(j, "cancelled", undefined, by);
       return "Cancelled. Anything that already finished is still on Plex.";
@@ -500,7 +515,7 @@ export class MissingEngine {
   }
 
   private logChannelId() {
-    return this.d.cfg.channels.redownloadLog ?? this.d.cfg.channels.admin;
+    return logChannelOf(this.d.cfg);
   }
 
   async updateLog(j: MissingJob) {
@@ -515,9 +530,9 @@ export class MissingEngine {
       }
       const id = this.logChannelId();
       if (!id) return;
-      const ch = await this.d.client.channels.fetch(id).catch(() => null);
-      if (!ch?.isSendable()) return;
-      const m = await (ch as SendableChannels).send(payload);
+      const ch = await sendableChannel(this.d.client, id);
+      if (!ch) return;
+      const m = await ch.send(payload);
       const fresh = this.d.mstore.job(j.id);
       j.logChannelId = m.channelId;
       j.logMessageId = m.id;
@@ -535,13 +550,13 @@ export class MissingEngine {
   private async alertAdmins(j: MissingJob) {
     const id = this.logChannelId();
     if (!id) return;
-    const ch = await this.d.client.channels.fetch(id).catch(() => null);
-    if (!ch?.isSendable()) return;
+    const ch = await sendableChannel(this.d.client, id);
+    if (!ch) return;
     const app = j.target.app === "sonarr" ? "Sonarr" : "Radarr";
     const bad = j.items.filter((i) => i.state !== "imported");
     const lines = bad.map((i) => `• ${i.label}: ${i.message ?? i.state.replace("_", " ")}`);
     const link = j.logChannelId && j.logMessageId ? ` ([details](https://discord.com/channels/${this.d.cfg.guildId}/${j.logChannelId}/${j.logMessageId}))` : "";
-    await (ch as SendableChannels)
+    await ch
       .send({
         content: truncate(
           `🔎 ${mention(j.discordUserId)} asked for **${j.target.label}** and I couldn't get ${bad.length === j.items.length ? "it" : `${bad.length} of ${j.items.length}`}${link}:\n${lines.join("\n")}\n-# Check ${app} → Wanted / Activity, or grab it manually.`,
@@ -557,7 +572,10 @@ export class MissingEngine {
     const label = `**${j.target.label}**`;
     const imported = j.items.filter((i) => i.state === "imported").length;
     const text: Record<string, string> = {
-      done: j.target.kind === "movie" ? `✅ ${label} is on Plex now. Enjoy!` : `✅ The missing episode${j.items.length === 1 ? "" : "s"} of ${label} ${j.items.length === 1 ? "is" : "are"} on Plex now!`,
+      done:
+        j.target.kind === "movie"
+          ? `✅ ${label} is on Plex now. Enjoy!`
+          : `✅ The missing episode${j.items.length === 1 ? "" : "s"} of ${label} ${j.items.length === 1 ? "is" : "are"} on Plex now!`,
       partial: `🟡 ${imported} of ${j.items.length} missing episodes of ${label} are on Plex now. I couldn't get the rest, and I've let the admins know.`,
       not_found: `😕 I couldn't find ${label} anywhere right now. I've let the admins know so they can take a look.`,
       failed: `⚠️ I couldn't finish getting ${label}. I've let the admins know.`,
@@ -574,8 +592,8 @@ export class MissingEngine {
     const sent = await dm(this.d.client, j.discordUserId, line);
     const fallback = this.d.fallbackChannel?.();
     if (!sent && fallback && !isWebUser(j.discordUserId)) {
-      const ch = await this.d.client.channels.fetch(fallback).catch(() => null);
-      if (ch?.isSendable()) await (ch as SendableChannels).send({ content: `${mention(j.discordUserId)} ${line}`, allowedMentions: { users: pingable(j.discordUserId) } }).catch(() => undefined);
+      const ch = await sendableChannel(this.d.client, fallback);
+      if (ch) await ch.send({ content: `${mention(j.discordUserId)} ${line}`, allowedMentions: { users: pingable(j.discordUserId) } }).catch(() => undefined);
     }
   }
 

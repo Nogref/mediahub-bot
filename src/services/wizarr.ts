@@ -24,8 +24,6 @@ export interface WizarrServer {
 }
 
 /** Expiry values Wizarr's API accepts (anything else means "never"). */
-export const WIZARR_EXPIRY_DAYS = [1, 7, 30] as const;
-
 /** Wizarr returns naive ISO timestamps that are UTC; parse them as such. */
 export function wizarrDate(s: string | null | undefined): number | undefined {
   if (!s) return undefined;

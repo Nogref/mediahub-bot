@@ -14,5 +14,9 @@ export function askHelperRow(cfg: Config, prompt: string): ActionRowBuilder<Butt
   if (!cfg.ai) return [];
   const id = shortId();
   askPrompts.set(id, prompt);
-  return [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`ai:ask:${id}`).setStyle(ButtonStyle.Primary).setEmoji("🤖").setLabel("Ask the helper"))];
+  return [
+    new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(`ai:ask:${id}`).setStyle(ButtonStyle.Primary).setEmoji("🤖").setLabel("Ask the helper"),
+    ),
+  ];
 }

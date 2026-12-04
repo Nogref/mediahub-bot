@@ -78,9 +78,7 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
       },
       {
         title: "🎵 Music",
-        entries: [
-          { cmds: ["/aurral"], text: "Your own music account, to listen on your phone or computer" },
-        ],
+        entries: [{ cmds: ["/aurral"], text: "Your own music account, to listen on your phone or computer" }],
       },
       {
         title: "ℹ️ Good to know",
@@ -107,12 +105,32 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
         gate: "admin",
         entries: [
           { cmds: ["/setup show"], display: "`/setup …`", covers: ["/setup "], text: "Channels, posts, boards and links. Start with `/setup show`" },
-          { cmds: ["/admin redownloads overview"], display: "`/admin redownloads …`", covers: ["/admin redownloads "], text: "Limits, pause, bans, approvals, history. Start with `overview`" },
+          {
+            cmds: ["/admin redownloads overview"],
+            display: "`/admin redownloads …`",
+            covers: ["/admin redownloads "],
+            text: "Limits, pause, bans, approvals, history. Start with `overview`",
+          },
           { cmds: ["/admin plex linked"], display: "`/admin plex …`", covers: ["/admin plex "], text: "Who's linked their Plex account" },
-          { cmds: ["/admin suggestions top"], display: "`/admin suggestions …`", covers: ["/admin suggestions "], text: "Most-liked ideas, and review-before-posting" },
+          {
+            cmds: ["/admin suggestions top"],
+            display: "`/admin suggestions …`",
+            covers: ["/admin suggestions "],
+            text: "Most-liked ideas, and review-before-posting",
+          },
           { cmds: ["/admin aurral link"], display: "`/admin aurral link`", text: "Connect an existing music account to a member" },
-          { cmds: ["/admin web linked"], display: "`/admin web …`", covers: ["/admin web "], text: "Who can use the AI on the website: link accounts, or let them in without Discord" },
-          { cmds: ["/admin auto status"], display: "`/admin auto …`", covers: ["/admin auto "], text: "The automations (stuck downloads, bad files, missing episodes, health), and bad files waiting for your OK" },
+          {
+            cmds: ["/admin web linked"],
+            display: "`/admin web …`",
+            covers: ["/admin web "],
+            text: "Who can use the AI on the website: link accounts, or let them in without Discord",
+          },
+          {
+            cmds: ["/admin auto status"],
+            display: "`/admin auto …`",
+            covers: ["/admin auto "],
+            text: "The automations (stuck downloads, bad files, missing episodes, health), and bad files waiting for your OK",
+          },
           { cmds: ["/admin alerts"], text: "Where admin alerts go (Discord, email, phone push), with a test" },
         ],
       },
@@ -139,7 +157,13 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
       // Anything not in the guide above still gets listed.
       const extra = usable.filter((l) => !covered.has(l.usage) && !coverPrefixes.some((p) => l.usage.startsWith(p)));
       if (extra.length) {
-        embed.addFields({ name: "➕ More", value: extra.map((l) => `\`${l.usage}\`\n-# ${l.description.replace(/^(Admin|Inviters): /, "")}`).join("\n").slice(0, 1024) });
+        embed.addFields({
+          name: "➕ More",
+          value: extra
+            .map((l) => `\`${l.usage}\`\n-# ${l.description.replace(/^(Admin|Inviters): /, "")}`)
+            .join("\n")
+            .slice(0, 1024),
+        });
       }
       return embed;
     }
@@ -185,7 +209,9 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
           description: "Post the commands guide in a channel (it stays and updates itself)",
           build: (b) =>
             b
-              .addChannelOption((o) => o.setName("channel").setDescription("Where to post it (e.g. #commands)").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement))
+              .addChannelOption((o) =>
+                o.setName("channel").setDescription("Where to post it (e.g. #commands)").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement),
+              )
               .addBooleanOption((o) => o.setName("remove").setDescription("Take the guide down instead")),
           execute: async (i) => {
             await i.deferReply({ flags: MessageFlags.Ephemeral });
@@ -196,10 +222,16 @@ export function helpModule(getLines: () => HelpLine[]): ModuleFactory {
             const channel = i.options.getChannel("channel");
             if (!channel) {
               const link = board.link(cfg.guildId);
-              return void (await respond(i, link ? `📖 The commands guide is here: ${link}. Pick a channel to move it.` : "Pick a channel to post the commands guide in."));
+              return void (await respond(
+                i,
+                link ? `📖 The commands guide is here: ${link}. Pick a channel to move it.` : "Pick a channel to post the commands guide in.",
+              ));
             }
             const msg = await board.place(channel.id, boardPayload());
-            await respond(i, `📖 Commands guide posted in <#${msg.channelId}>. It updates itself when commands change.\nTip: pin it, and use \`/setup commands-only\` on that channel so it stays tidy.`);
+            await respond(
+              i,
+              `📖 Commands guide posted in <#${msg.channelId}>. It updates itself when commands change.\nTip: pin it, and use \`/setup commands-only\` on that channel so it stays tidy.`,
+            );
           },
         },
       ],

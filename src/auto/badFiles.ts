@@ -13,7 +13,8 @@
  */
 import type { Store } from "../core/db.js";
 import { log } from "../core/logger.js";
-import { duration, gb, labelFor, searchFor, video, type ArrApp, type Json } from "./arr.js";
+import { durationLabel as duration, sizeLabel as gb } from "../core/util.js";
+import { labelFor, searchFor, video, type ArrApp, type Json } from "./arr.js";
 import type { Report } from "./runner.js";
 
 const HOUR = 3_600_000;
@@ -37,17 +38,100 @@ export interface FileFacts {
 }
 
 const CODES: Record<string, string> = {
-  eng: "English", en: "English", fre: "French", fra: "French", fr: "French", ger: "German", deu: "German", de: "German", spa: "Spanish", es: "Spanish",
-  ita: "Italian", it: "Italian", jpn: "Japanese", ja: "Japanese", kor: "Korean", ko: "Korean", chi: "Chinese", zho: "Chinese", zh: "Chinese",
-  cmn: "Chinese", yue: "Cantonese", rus: "Russian", ru: "Russian", por: "Portuguese", pt: "Portuguese", hin: "Hindi", hi: "Hindi", dut: "Dutch",
-  nld: "Dutch", nl: "Dutch", swe: "Swedish", sv: "Swedish", nor: "Norwegian", nob: "Norwegian", no: "Norwegian", dan: "Danish", da: "Danish",
-  fin: "Finnish", fi: "Finnish", pol: "Polish", pl: "Polish", tur: "Turkish", tr: "Turkish", ara: "Arabic", ar: "Arabic", heb: "Hebrew",
-  he: "Hebrew", tha: "Thai", th: "Thai", cze: "Czech", ces: "Czech", cs: "Czech", hun: "Hungarian", hu: "Hungarian", gre: "Greek", ell: "Greek",
-  el: "Greek", ukr: "Ukrainian", uk: "Ukrainian", vie: "Vietnamese", vi: "Vietnamese", ind: "Indonesian", id: "Indonesian", may: "Malay",
-  msa: "Malay", tam: "Tamil", tel: "Telugu", ben: "Bengali", per: "Persian", fas: "Persian", rum: "Romanian", ron: "Romanian", bul: "Bulgarian",
-  hrv: "Croatian", srp: "Serbian", slv: "Slovenian", slo: "Slovak", slk: "Slovak", ice: "Icelandic", isl: "Icelandic", tgl: "Tagalog", fil: "Filipino",
-  cat: "Catalan", baq: "Basque", eus: "Basque", glg: "Galician", lit: "Lithuanian", lav: "Latvian", est: "Estonian", mal: "Malayalam", kan: "Kannada",
-  mar: "Marathi", pan: "Punjabi", urd: "Urdu",
+  eng: "English",
+  en: "English",
+  fre: "French",
+  fra: "French",
+  fr: "French",
+  ger: "German",
+  deu: "German",
+  de: "German",
+  spa: "Spanish",
+  es: "Spanish",
+  ita: "Italian",
+  it: "Italian",
+  jpn: "Japanese",
+  ja: "Japanese",
+  kor: "Korean",
+  ko: "Korean",
+  chi: "Chinese",
+  zho: "Chinese",
+  zh: "Chinese",
+  cmn: "Chinese",
+  yue: "Cantonese",
+  rus: "Russian",
+  ru: "Russian",
+  por: "Portuguese",
+  pt: "Portuguese",
+  hin: "Hindi",
+  hi: "Hindi",
+  dut: "Dutch",
+  nld: "Dutch",
+  nl: "Dutch",
+  swe: "Swedish",
+  sv: "Swedish",
+  nor: "Norwegian",
+  nob: "Norwegian",
+  no: "Norwegian",
+  dan: "Danish",
+  da: "Danish",
+  fin: "Finnish",
+  fi: "Finnish",
+  pol: "Polish",
+  pl: "Polish",
+  tur: "Turkish",
+  tr: "Turkish",
+  ara: "Arabic",
+  ar: "Arabic",
+  heb: "Hebrew",
+  he: "Hebrew",
+  tha: "Thai",
+  th: "Thai",
+  cze: "Czech",
+  ces: "Czech",
+  cs: "Czech",
+  hun: "Hungarian",
+  hu: "Hungarian",
+  gre: "Greek",
+  ell: "Greek",
+  el: "Greek",
+  ukr: "Ukrainian",
+  uk: "Ukrainian",
+  vie: "Vietnamese",
+  vi: "Vietnamese",
+  ind: "Indonesian",
+  id: "Indonesian",
+  may: "Malay",
+  msa: "Malay",
+  tam: "Tamil",
+  tel: "Telugu",
+  ben: "Bengali",
+  per: "Persian",
+  fas: "Persian",
+  rum: "Romanian",
+  ron: "Romanian",
+  bul: "Bulgarian",
+  hrv: "Croatian",
+  srp: "Serbian",
+  slv: "Slovenian",
+  slo: "Slovak",
+  slk: "Slovak",
+  ice: "Icelandic",
+  isl: "Icelandic",
+  tgl: "Tagalog",
+  fil: "Filipino",
+  cat: "Catalan",
+  baq: "Basque",
+  eus: "Basque",
+  glg: "Galician",
+  lit: "Lithuanian",
+  lav: "Latvian",
+  est: "Estonian",
+  mal: "Malayalam",
+  kan: "Kannada",
+  mar: "Marathi",
+  pan: "Punjabi",
+  urd: "Urdu",
 };
 const UNKNOWN = /^(und|unknown|mis|mul|zxx|qaa|)$/i;
 
@@ -90,7 +174,9 @@ export function inspect(f: FileFacts, goodLanguages: string[]): string[] {
   if (f.audio.length && f.original && !UNKNOWN.test(f.original)) {
     const ok = new Set([f.original, ...goodLanguages].map((l) => l.toLowerCase()));
     if (!f.audio.some((a) => ok.has(a.toLowerCase()))) {
-      problems.push(`it only has ${f.audio.join(" / ")} audio (the ${what} is in ${f.original}${goodLanguages.filter((l) => l.toLowerCase() !== f.original!.toLowerCase()).length ? `; ${goodLanguages.join(" or ")} would also do` : ""})`);
+      problems.push(
+        `it only has ${f.audio.join(" / ")} audio (the ${what} is in ${f.original}${goodLanguages.filter((l) => l.toLowerCase() !== f.original!.toLowerCase()).length ? `; ${goodLanguages.join(" or ")} would also do` : ""})`,
+      );
     }
   }
   return problems;
@@ -164,13 +250,18 @@ export class BadFileCheck {
       level: flagged.length ? "action" : "info",
       title: "Bad-file check",
       lines: [],
-      summary: flagged.length ? `flagged ${flagged.length} of ${looked} new file${looked === 1 ? "" : "s"}` : `checked ${looked} new file${looked === 1 ? "" : "s"}, all fine`,
+      summary: flagged.length
+        ? `flagged ${flagged.length} of ${looked} new file${looked === 1 ? "" : "s"}`
+        : `checked ${looked} new file${looked === 1 ? "" : "s"}, all fine`,
     };
   }
 
   /** Files imported since `since` that are still in the library. */
   private async imported(app: ArrApp, since: number): Promise<Array<Omit<BadFile, "problems" | "size">>> {
-    const query = app.key === "radarr" ? { date: new Date(since).toISOString(), includeMovie: true } : { date: new Date(since).toISOString(), includeSeries: true, includeEpisode: true };
+    const query =
+      app.key === "radarr"
+        ? { date: new Date(since).toISOString(), includeMovie: true }
+        : { date: new Date(since).toISOString(), includeSeries: true, includeEpisode: true };
     const hist = (await app.api.call<Json[]>(`/history/since`, { query })) ?? [];
     const imports = hist.filter((h) => h.eventType === "downloadFolderImported");
     const out = new Map<string, Omit<BadFile, "problems" | "size">>();
@@ -179,7 +270,14 @@ export class BadFileCheck {
         const movie = h.movie ?? (await app.api.call<Json>(`/movie/${h.movieId}`).catch(() => undefined));
         const fileId = movie?.movieFile?.id ?? movie?.movieFileId;
         if (!fileId || out.has(`f${fileId}`)) continue;
-        out.set(`f${fileId}`, { app: "radarr", label: labelFor(app, { movie }), fileId, movieId: h.movieId, downloadId: h.downloadId ?? undefined, release: h.sourceTitle });
+        out.set(`f${fileId}`, {
+          app: "radarr",
+          label: labelFor(app, { movie }),
+          fileId,
+          movieId: h.movieId,
+          downloadId: h.downloadId ?? undefined,
+          release: h.sourceTitle,
+        });
       } else {
         const ep = h.episode ?? (await app.api.call<Json>(`/episode/${h.episodeId}`).catch(() => undefined));
         const fileId = ep?.episodeFileId;
@@ -189,7 +287,15 @@ export class BadFileCheck {
           prev.episodeIds = [...new Set([...(prev.episodeIds ?? []), h.episodeId])];
           continue;
         }
-        out.set(`f${fileId}`, { app: "sonarr", label: labelFor(app, { series: h.series, episode: ep }), fileId, seriesId: h.seriesId, episodeIds: [h.episodeId], downloadId: h.downloadId ?? undefined, release: h.sourceTitle });
+        out.set(`f${fileId}`, {
+          app: "sonarr",
+          label: labelFor(app, { series: h.series, episode: ep }),
+          fileId,
+          seriesId: h.seriesId,
+          episodeIds: [h.episodeId],
+          downloadId: h.downloadId ?? undefined,
+          release: h.sourceTitle,
+        });
       }
     }
     return [...out.values()];

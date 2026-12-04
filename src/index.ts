@@ -56,11 +56,20 @@ async function main() {
   setOutbox(outbox);
   setPersonalRelay({ plan: (id) => outbox.plan(id), send: (id, payload, fallback) => outbox.person(id, noteFromPayload(payload), fallback) });
   const where = outbox.adminChannels;
-  log.info(`notify: admin alerts go to ${[discordOn ? "Discord" : undefined, ...where].filter(Boolean).join(", ") || "the log only"}${outbox.emailOn || outbox.pushOn ? "; people can choose email/push with /notify" : ""}`);
+  log.info(
+    `notify: admin alerts go to ${[discordOn ? "Discord" : undefined, ...where].filter(Boolean).join(", ") || "the log only"}${outbox.emailOn || outbox.pushOn ? "; people can choose email/push with /notify" : ""}`,
+  );
   const ctx: AppContext = { cfg, store, client, services, notifier, roles, access, bus: new EventEmitter(), hooks: {} };
 
   let registry: Registry | undefined;
-  const factories = [...moduleFactories, aiHelperModule(() => registry?.help ?? [], () => registry), helpModule(() => registry?.help ?? [])];
+  const factories = [
+    ...moduleFactories,
+    aiHelperModule(
+      () => registry?.help ?? [],
+      () => registry,
+    ),
+    helpModule(() => registry?.help ?? []),
+  ];
   const modules: BotModule[] = [];
   for (const f of factories) {
     try {
@@ -165,7 +174,9 @@ async function main() {
     void startCore();
   }, 120_000).unref();
   await client.login(cfg.discordToken).catch((err: Error) => {
-    log.error(`discord: couldn't log in: ${err.message.replace(/\.+$/, "")}. Carrying on without Discord (website, webhooks, email and push still work); fix DISCORD_TOKEN and restart to bring it back.`);
+    log.error(
+      `discord: couldn't log in: ${err.message.replace(/\.+$/, "")}. Carrying on without Discord (website, webhooks, email and push still work); fix DISCORD_TOKEN and restart to bring it back.`,
+    );
     void startCore();
   });
 }

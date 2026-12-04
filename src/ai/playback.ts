@@ -6,13 +6,11 @@
  * going through Plex's slow relay, and what to try. Members only ever see
  * their own stream; admins can see everyone's.
  */
-import type { ExtraTool, ToolCtx } from "./arrTools.js";
-import { ToolError } from "./arrTools.js";
+import { ToolError, type ExtraTool, type ToolCtx } from "./tools.js";
 import { bar, CardColors, type CardPayload } from "./lookupCards.js";
 import type { TautulliActivity } from "../services/simple.js";
 import { truncate } from "../core/discord.js";
-
-type Json = Record<string, any>;
+import type { Json } from "../core/util.js";
 
 export interface Stream {
   user: string;
@@ -88,7 +86,11 @@ export function fromTautulli(a: TautulliActivity): { streams: Stream[]; server: 
         hdrToSdr: /hdr|dolby|dovi/i.test(fromDr) && /sdr/i.test(toDr),
       },
       audio: { decision: decision(s.stream_audio_decision || s.audio_decision), from: s.audio_codec, to: s.stream_audio_codec },
-      subtitle: { decision: s.subtitles || s.stream_subtitle_decision ? decision(s.stream_subtitle_decision || s.subtitle_decision) : undefined, codec: s.subtitle_codec || undefined, language: s.subtitle_language || undefined },
+      subtitle: {
+        decision: s.subtitles || s.stream_subtitle_decision ? decision(s.stream_subtitle_decision || s.subtitle_decision) : undefined,
+        codec: s.subtitle_codec || undefined,
+        language: s.subtitle_language || undefined,
+      },
       qualityProfile: s.quality_profile || undefined,
       bitrateKbps: num(s.bitrate),
       streamBitrateKbps: num(s.stream_bitrate),
@@ -99,7 +101,11 @@ export function fromTautulli(a: TautulliActivity): { streams: Stream[]; server: 
   });
   return {
     streams,
-    server: { streams: num(a.stream_count) ?? streams.length, transcodes: num(a.stream_count_transcode) ?? streams.filter((s) => s.decision === "transcode").length, bandwidthKbps: num(a.total_bandwidth) },
+    server: {
+      streams: num(a.stream_count) ?? streams.length,
+      transcodes: num(a.stream_count_transcode) ?? streams.filter((s) => s.decision === "transcode").length,
+      bandwidthKbps: num(a.total_bandwidth),
+    },
   };
 }
 
@@ -109,7 +115,10 @@ export function fromPlex(sessions: Json[]): { streams: Stream[]; server: Server 
     const tc = m.TranscodeSession as Json | undefined;
     const media = (m.Media ?? [])[0] ?? {};
     const sub = ((media.Part ?? [])[0]?.Stream ?? []).find((x: Json) => x.streamType === 3 && x.selected);
-    const what = m.type === "episode" ? `${m.grandparentTitle} S${String(m.parentIndex ?? "?").padStart(2, "0")}E${String(m.index ?? "?").padStart(2, "0")} · ${m.title}` : `${m.title}${m.year ? ` (${m.year})` : ""}`;
+    const what =
+      m.type === "episode"
+        ? `${m.grandparentTitle} S${String(m.parentIndex ?? "?").padStart(2, "0")}E${String(m.index ?? "?").padStart(2, "0")} · ${m.title}`
+        : `${m.title}${m.year ? ` (${m.year})` : ""}`;
     const v = decision(tc?.videoDecision ?? "directplay");
     return {
       user: String(m.User?.title ?? ""),
@@ -122,9 +131,19 @@ export function fromPlex(sessions: Json[]): { streams: Stream[]; server: Server 
       relayed: m.Player?.relayed === true,
       bandwidthKbps: num(m.Session?.bandwidth),
       decision: tc ? (v === "transcode" || decision(tc.audioDecision) === "transcode" ? "transcode" : "direct stream") : "direct play",
-      video: { decision: v, fromRes: res(media.videoResolution), toRes: tc?.height ? res(`${tc.height}p`) : undefined, fromCodec: tc?.sourceVideoCodec ?? media.videoCodec, toCodec: tc?.videoCodec },
+      video: {
+        decision: v,
+        fromRes: res(media.videoResolution),
+        toRes: tc?.height ? res(`${tc.height}p`) : undefined,
+        fromCodec: tc?.sourceVideoCodec ?? media.videoCodec,
+        toCodec: tc?.videoCodec,
+      },
       audio: { decision: decision(tc?.audioDecision ?? "directplay"), from: tc?.sourceAudioCodec ?? media.audioCodec, to: tc?.audioCodec },
-      subtitle: { decision: tc?.subtitleDecision ? decision(tc.subtitleDecision) : sub ? "direct play" : undefined, codec: sub?.codec, language: sub?.language },
+      subtitle: {
+        decision: tc?.subtitleDecision ? decision(tc.subtitleDecision) : sub ? "direct play" : undefined,
+        codec: sub?.codec,
+        language: sub?.language,
+      },
       bitrateKbps: num(media.bitrate),
       speed: num(tc?.speed),
       throttled: tc?.throttled === true,
@@ -160,20 +179,29 @@ export function diagnose(s: Stream, server: Server): Diagnosis {
     summary.push(`🔁 The server is converting the video${from || to ? `: ${from || "?"} → ${to || "?"}` : ""}`);
   } else if (s.decision === "direct stream") summary.push("✅ The video plays as it is (only the packaging or sound is adjusted)");
   else summary.push("✅ Playing directly: nothing is being converted");
-  if (s.speed !== undefined && converting) summary.push(s.speed >= 1 || s.throttled ? `⚡ The server keeps up (${s.throttled ? "ahead, resting" : `${s.speed.toFixed(1)}× real time`})` : `🐢 The server can't keep up (${s.speed.toFixed(1)}× real time)`);
+  if (s.speed !== undefined && converting)
+    summary.push(
+      s.speed >= 1 || s.throttled
+        ? `⚡ The server keeps up (${s.throttled ? "ahead, resting" : `${s.speed.toFixed(1)}× real time`})`
+        : `🐢 The server can't keep up (${s.speed.toFixed(1)}× real time)`,
+    );
 
   if (s.relayed) {
     why.push("It's going through Plex Relay, a slow backup path (a few Mbps at most), because the server can't be reached directly from outside.");
-    admin.push("Plex → Settings → Remote Access should say \"Fully accessible outside your network\" (usually a port forward on the router).");
+    admin.push('Plex → Settings → Remote Access should say "Fully accessible outside your network" (usually a port forward on the router).');
   }
   if (converting || s.subtitle.decision === "burn") {
     if (s.subtitle.decision === "burn") {
-      why.push(`The subtitles${s.subtitle.codec ? ` (${IMAGE_SUBS.test(s.subtitle.codec) ? "picture-based " : ""}${s.subtitle.codec.toUpperCase()})` : ""} are being drawn into the picture, which makes the server convert the whole video.`);
+      why.push(
+        `The subtitles${s.subtitle.codec ? ` (${IMAGE_SUBS.test(s.subtitle.codec) ? "picture-based " : ""}${s.subtitle.codec.toUpperCase()})` : ""} are being drawn into the picture, which makes the server convert the whole video.`,
+      );
       tryThis.push("Turn subtitles off, or pick a plain text (SRT) subtitle track in the player. If there isn't a good one, ask me for better subtitles.");
     }
     const lowered = s.qualityProfile && !/original/i.test(s.qualityProfile);
     if (lowered) {
-      why.push(`The app is set to stream at ${s.qualityProfile}, lower than the file${s.bitrateKbps ? ` (${[v.fromRes, mbps(s.bitrateKbps)].filter(Boolean).join(", ")})` : ""}, so the server shrinks it on the fly.`);
+      why.push(
+        `The app is set to stream at ${s.qualityProfile}, lower than the file${s.bitrateKbps ? ` (${[v.fromRes, mbps(s.bitrateKbps)].filter(Boolean).join(", ")})` : ""}, so the server shrinks it on the fly.`,
+      );
       tryThis.push(
         s.remote
           ? "If their internet can take it, set the app's remote quality to Original / Maximum (Plex app → Settings → Quality). If it's low on purpose for a slow connection, that's fine as long as the server keeps up."
@@ -182,8 +210,12 @@ export function diagnose(s: Stream, server: Server): Diagnosis {
     }
     const codecChange = v.fromCodec && v.toCodec && v.fromCodec !== v.toCodec && /hevc|h265|av1|vp9|mpeg2|vc1/i.test(v.fromCodec);
     if (converting && codecChange && !lowered) {
-      why.push(`Their ${s.player.replace(/ on .*/, "")} can't play ${CODEC[v.fromCodec!] ?? v.fromCodec} video, so the server converts it to ${CODEC[v.toCodec!] ?? v.toCodec}.`);
-      tryThis.push("A device or app that plays HEVC avoids it (most recent TVs, Apple TV, Nvidia Shield, newer Roku and Fire TV sticks). An admin can also get a copy that plays everywhere.");
+      why.push(
+        `Their ${s.player.replace(/ on .*/, "")} can't play ${CODEC[v.fromCodec!] ?? v.fromCodec} video, so the server converts it to ${CODEC[v.toCodec!] ?? v.toCodec}.`,
+      );
+      tryThis.push(
+        "A device or app that plays HEVC avoids it (most recent TVs, Apple TV, Nvidia Shield, newer Roku and Fire TV sticks). An admin can also get a copy that plays everywhere.",
+      );
     }
     if (converting && v.hdrToSdr) {
       why.push("The video is HDR and their screen or app can't show HDR, so the server converts the colours too (heavy work).");
@@ -194,8 +226,14 @@ export function diagnose(s: Stream, server: Server): Diagnosis {
     why.push(`Only the sound is converted (${s.audio.from ?? "?"} → ${s.audio.to ?? "?"}): light work, rarely the cause of buffering.`);
   }
   if (converting && s.speed !== undefined && s.speed < 1 && !s.throttled) {
-    why.push(`The server can't convert fast enough (${s.speed.toFixed(1)}× real time), so playback catches up with it and stops to buffer${server.transcodes > 1 ? `; ${server.transcodes} streams are being converted at once` : ""}.`);
-    admin.push(s.hw ? "It's already using hardware conversion: too many conversions at once for this server." : "Turn on hardware-accelerated streaming in Plex (Settings → Transcoder), if the server has a GPU or Intel Quick Sync.");
+    why.push(
+      `The server can't convert fast enough (${s.speed.toFixed(1)}× real time), so playback catches up with it and stops to buffer${server.transcodes > 1 ? `; ${server.transcodes} streams are being converted at once` : ""}.`,
+    );
+    admin.push(
+      s.hw
+        ? "It's already using hardware conversion: too many conversions at once for this server."
+        : "Turn on hardware-accelerated streaming in Plex (Settings → Transcoder), if the server has a GPU or Intel Quick Sync.",
+    );
   }
   if (!converting && s.subtitle.decision !== "burn" && !s.relayed) {
     why.push(
@@ -203,7 +241,11 @@ export function diagnose(s: Stream, server: Server): Diagnosis {
         ? `Nothing is being converted, so the server isn't the bottleneck: if it buffers, their internet (or the server's upload) can't keep up with this file${s.bitrateKbps ? ` (${mbps(s.bitrateKbps)})` : ""}.`
         : "Nothing is being converted, so if it buffers it's most likely the Wi-Fi between their device and the router.",
     );
-    tryThis.push(s.remote ? "Lower the app's remote quality (e.g. 8 Mbps 1080p): the server then converts it down to fit their connection." : "Try a wired connection, or the device closer to the router.");
+    tryThis.push(
+      s.remote
+        ? "Lower the app's remote quality (e.g. 8 Mbps 1080p): the server then converts it down to fit their connection."
+        : "Try a wired connection, or the device closer to the router.",
+    );
   }
   return { summary, why, tryThis, admin };
 }
@@ -211,7 +253,9 @@ export function diagnose(s: Stream, server: Server): Diagnosis {
 /** Which streams are this person's: by Plex account, email or name, else by the title they say they're watching. */
 export function streamsFor(streams: Stream[], who: { plexUsername?: string; email?: string; name?: string }, title?: string): Stream[] {
   const eq = (a?: string, b?: string) => Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
-  const mine = streams.filter((s) => eq(s.user, who.plexUsername) || eq(s.friendly, who.plexUsername) || eq(s.email, who.email) || eq(s.friendly, who.name) || eq(s.user, who.name));
+  const mine = streams.filter(
+    (s) => eq(s.user, who.plexUsername) || eq(s.friendly, who.plexUsername) || eq(s.email, who.email) || eq(s.friendly, who.name) || eq(s.user, who.name),
+  );
   const t = title?.trim().toLowerCase();
   const byTitle = (list: Stream[]) => (t ? list.filter((s) => s.what.toLowerCase().includes(t)) : list);
   if (mine.length) return t && byTitle(mine).length ? byTitle(mine) : mine;
@@ -236,7 +280,7 @@ export function playbackTools(d: PlaybackDeps): ExtraTool[] {
       name: "playback_check",
       card: true,
       description:
-        "For \"it keeps buffering\", \"it looks blurry\", \"it stutters\": looks at what they're playing right now and explains why (the server converting the video and why, their app's quality setting, subtitles, the connection, the server keeping up) with fixes in plain words. It needs to be playing. Admins can check anyone, or everyone.",
+        'For "it keeps buffering", "it looks blurry", "it stutters": looks at what they\'re playing right now and explains why (the server converting the video and why, their app\'s quality setting, subtitles, the connection, the server keeping up) with fixes in plain words. It needs to be playing. Admins can check anyone, or everyone.',
       inputSchema: {
         type: "object",
         properties: {
@@ -254,7 +298,15 @@ export function playbackTools(d: PlaybackDeps): ExtraTool[] {
         const load = `${server.streams} stream${server.streams === 1 ? "" : "s"} on the server, ${server.transcodes} being converted${server.bandwidthKbps ? `, ${mbps(server.bandwidthKbps)} going out` : ""}.`;
         if (!streams.length) {
           const text = "Nothing is playing on the server right now. Ask them to start it, then check again while it's playing.";
-          return ctx.web ? { text, card: { embeds: [{ title: "⏹️ Nothing playing", description: "Start playing it, then ask me again while it's on screen.", color: CardColors.muted }], components: [] } } : text;
+          return ctx.web
+            ? {
+                text,
+                card: {
+                  embeds: [{ title: "⏹️ Nothing playing", description: "Start playing it, then ask me again while it's on screen.", color: CardColors.muted }],
+                  components: [],
+                },
+              }
+            : text;
         }
         if (!mine.length) {
           throw new ToolError(
@@ -287,12 +339,20 @@ export function playbackTools(d: PlaybackDeps): ExtraTool[] {
             const fields = [
               ...(x.why.length ? [{ name: "Why", value: truncate(x.why.map((w) => `• ${w}`).join("\n"), 1024) }] : []),
               ...(x.tryThis.length ? [{ name: "Try this", value: truncate(x.tryThis.map((w) => `• ${w}`).join("\n"), 1024) }] : []),
-              ...(x.admin.length ? [{ name: ctx.admin ? "For you (admin)" : "Needs the server's admin", value: truncate(x.admin.map((w) => `• ${w}`).join("\n"), 1024) }] : []),
+              ...(x.admin.length
+                ? [{ name: ctx.admin ? "For you (admin)" : "Needs the server's admin", value: truncate(x.admin.map((w) => `• ${w}`).join("\n"), 1024) }]
+                : []),
             ];
             return {
               title: truncate(`${icon} ${s.what}`, 256),
-              description: [...x.summary, s.progress !== undefined ? bar(s.progress) : "", ctx.admin ? `-# ${s.friendly ?? s.user}` : ""].filter(Boolean).join("\n"),
-              color: x.why.some((w) => /can't keep up|Relay|drawn into/.test(w)) ? CardColors.bad : s.video.decision === "transcode" ? CardColors.wait : CardColors.plex,
+              description: [...x.summary, s.progress !== undefined ? bar(s.progress) : "", ctx.admin ? `-# ${s.friendly ?? s.user}` : ""]
+                .filter(Boolean)
+                .join("\n"),
+              color: x.why.some((w) => /can't keep up|Relay|drawn into/.test(w))
+                ? CardColors.bad
+                : s.video.decision === "transcode"
+                  ? CardColors.wait
+                  : CardColors.plex,
               ...(poster ? { thumbnail: { url: poster } } : {}),
               fields,
               footer: { text: load },

@@ -4,8 +4,7 @@
  */
 import { request, type RequestOptions } from "../core/http.js";
 import type { Adapter, AppKey, CurrentFile, ImportPreviewItem, QueueItem, Release, Target } from "./types.js";
-
-type Json = Record<string, any>;
+import type { Json } from "../core/util.js";
 
 /** Release names compared loosely: case, punctuation, folders and extensions don't matter. */
 export function normRelease(s: string | undefined | null): string {
@@ -122,7 +121,8 @@ abstract class BaseAdapter implements Adapter {
     const imported = scoped.filter((h) => /imported$/i.test(h.eventType ?? "") && h.downloadId);
     const importedIds = new Set(imported.map((h) => h.downloadId as string));
     const byDownload = new Map<string, Json>();
-    for (const h of scoped) if (h.eventType === "grabbed" && h.downloadId && importedIds.has(h.downloadId) && !byDownload.has(h.downloadId)) byDownload.set(h.downloadId, h);
+    for (const h of scoped)
+      if (h.eventType === "grabbed" && h.downloadId && importedIds.has(h.downloadId) && !byDownload.has(h.downloadId)) byDownload.set(h.downloadId, h);
     const grabs = [...byDownload.values()];
 
     const names = new Set(files.map((f) => normRelease(f.releaseTitle)).filter(Boolean));
@@ -175,7 +175,10 @@ export class RadarrAdapter extends BaseAdapter {
 
   async importPreview(t: Target, downloadId: string): Promise<ImportPreviewItem[]> {
     const items = await this.api.call<Json[]>(`/manualimport`, { query: { downloadId, movieId: t.ids.movieId, filterExistingFiles: false } });
-    return items.map((i) => ({ coveredIds: i.movie?.id ? [i.movie.id] : t.ids.movieId ? [t.ids.movieId] : [], rejections: (i.rejections ?? []).map(rejectionText) }));
+    return items.map((i) => ({
+      coveredIds: i.movie?.id ? [i.movie.id] : t.ids.movieId ? [t.ids.movieId] : [],
+      rejections: (i.rejections ?? []).map(rejectionText),
+    }));
   }
 
   async deleteFiles(_t: Target, ids: number[]): Promise<void> {
@@ -203,12 +206,17 @@ export class SonarrAdapter extends BaseAdapter {
     }
     return files
       .filter((f) => byFile.has(f.id))
-      .map((f) => ({ id: f.id, quality: qualityName(f.quality), size: f.size ?? 0, releaseTitle: f.sceneName ?? f.relativePath, coveredIds: byFile.get(f.id) }));
+      .map((f) => ({
+        id: f.id,
+        quality: qualityName(f.quality),
+        size: f.size ?? 0,
+        releaseTitle: f.sceneName ?? f.relativePath,
+        coveredIds: byFile.get(f.id),
+      }));
   }
 
   async search(t: Target): Promise<Release[]> {
-    const query =
-      t.kind === "episode" ? { episodeId: t.ids.episodeIds?.[0] } : { seriesId: t.ids.seriesId, seasonNumber: t.ids.seasonNumber };
+    const query = t.kind === "episode" ? { episodeId: t.ids.episodeIds?.[0] } : { seriesId: t.ids.seriesId, seasonNumber: t.ids.seasonNumber };
     return (await this.api.call<Json[]>(`/release`, { query, timeoutMs: 120_000 })).map(toRelease);
   }
 
@@ -243,7 +251,13 @@ export class LidarrAdapter extends BaseAdapter {
     ]);
     const byFile = new Map<number, number[]>();
     for (const tr of tracks) if (tr.trackFileId) byFile.set(tr.trackFileId, [...(byFile.get(tr.trackFileId) ?? []), tr.id]);
-    return files.map((f) => ({ id: f.id, quality: qualityName(f.quality), size: f.size ?? 0, releaseTitle: f.sceneName ?? f.path, coveredIds: byFile.get(f.id) ?? [] }));
+    return files.map((f) => ({
+      id: f.id,
+      quality: qualityName(f.quality),
+      size: f.size ?? 0,
+      releaseTitle: f.sceneName ?? f.path,
+      coveredIds: byFile.get(f.id) ?? [],
+    }));
   }
 
   async search(t: Target): Promise<Release[]> {

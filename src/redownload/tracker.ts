@@ -10,6 +10,7 @@ import { log } from "../core/logger.js";
 import type { Job, RedownloadStore } from "./store.js";
 import type { Release } from "./types.js";
 import { isWebUser, onWebsite } from "../core/people.js";
+import { sizeLabel } from "../core/util.js";
 
 /** "Bluray-1080p" → "1080p", "WEBDL-2160p" → "4K"; music formats stay as they are. */
 export function friendlyQuality(q: string): string {
@@ -18,11 +19,8 @@ export function friendlyQuality(q: string): string {
   return m[1] === "2160" ? "4K" : `${m[1]}p`;
 }
 
-export function friendlySize(bytes: number): string {
-  if (!bytes) return "";
-  const gb = bytes / 1024 ** 3;
-  return gb >= 1 ? `${gb.toFixed(gb >= 10 ? 0 : 1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
-}
+/** "8.4 GB", or nothing when the size isn't known. */
+export const friendlySize = (bytes: number) => sizeLabel(bytes, "");
 
 /** How quickly it's likely to download, without saying "seeders". */
 export function speedLabel(r: Release): string {
@@ -46,7 +44,9 @@ const t = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
 /** One line per step: ✅ done, ▶️ happening now, ⬜ still to come. */
 function steps(j: Job): string[] {
   const kind = j.target.kind === "album" ? "album" : j.target.kind === "season" ? "season" : j.target.kind;
-  const found = j.current ? `Found a fresh copy · ${friendlyQuality(j.current.quality)}${j.current.size ? ` · ${friendlySize(j.current.size)}` : ""}` : "Find a fresh copy";
+  const found = j.current
+    ? `Found a fresh copy · ${friendlyQuality(j.current.quality)}${j.current.size ? ` · ${friendlySize(j.current.size)}` : ""}`
+    : "Find a fresh copy";
   const order = ["received", "find", "download", "swap", "ready"] as const;
   const at: Record<string, number> = {
     awaiting_approval: 0,

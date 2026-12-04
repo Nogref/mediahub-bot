@@ -27,7 +27,13 @@ export const btn = (label: string, customId: string, style: number = Style.secon
   custom_id: customId.slice(0, 100),
   ...(emoji ? { emoji: { name: emoji } } : {}),
 });
-export const linkBtn = (label: string, url: string, emoji?: string): Button => ({ type: 2, style: Style.link, label: truncate(label, 80), url, ...(emoji ? { emoji: { name: emoji } } : {}) });
+export const linkBtn = (label: string, url: string, emoji?: string): Button => ({
+  type: 2,
+  style: Style.link,
+  label: truncate(label, 80),
+  url,
+  ...(emoji ? { emoji: { name: emoji } } : {}),
+});
 
 /** Buttons into rows (5 a row, 5 rows at most, as Discord allows). */
 export function rows(groups: Button[][]): Json[] {
@@ -71,7 +77,15 @@ const STATUS_LINE: Record<FindRow["status"], string> = {
   blocked: "🚫 Can't be requested",
   none: "➕ Not requested yet",
 };
-const STATUS_COLOR: Record<FindRow["status"], number> = { plex: CardColors.plex, partial: CardColors.wait, requested: CardColors.wait, pending: CardColors.wait, deleted: CardColors.muted, blocked: CardColors.muted, none: CardColors.none };
+const STATUS_COLOR: Record<FindRow["status"], number> = {
+  plex: CardColors.plex,
+  partial: CardColors.wait,
+  requested: CardColors.wait,
+  pending: CardColors.wait,
+  deleted: CardColors.muted,
+  blocked: CardColors.muted,
+  none: CardColors.none,
+};
 
 export function findCard(query: string, found: FindRow[], alsoOnPlex: FindRow[], canRequest: boolean): CardPayload {
   const all = [...found, ...alsoOnPlex].slice(0, 6);
@@ -91,9 +105,11 @@ export function findCard(query: string, found: FindRow[], alsoOnPlex: FindRow[],
     const row: Button[] = [];
     const name = `${k + 1}. ${short(r.title)}`;
     if (r.status === "plex" && r.plexUrl) row.push(linkBtn(`Watch ${name}`, r.plexUrl, "▶️"));
-    else if ((r.status === "none" || r.status === "deleted" || r.status === "partial") && canRequest) row.push(btn(`Request ${name}`, `seerr:${r.kind === "movie" ? "movie" : "tv"}:${r.tmdbId}`, Style.primary));
+    else if ((r.status === "none" || r.status === "deleted" || r.status === "partial") && canRequest)
+      row.push(btn(`Request ${name}`, `seerr:${r.kind === "movie" ? "movie" : "tv"}:${r.tmdbId}`, Style.primary));
     // Someone already asked: their own live tracker for it.
-    else if ((r.status === "requested" || r.status === "pending") && canRequest) row.push(btn(`Notify me: ${name}`, `seerr:${r.kind === "movie" ? "movie" : "tv"}:${r.tmdbId}`, Style.secondary, "🔔"));
+    else if ((r.status === "requested" || r.status === "pending") && canRequest)
+      row.push(btn(`Notify me: ${name}`, `seerr:${r.kind === "movie" ? "movie" : "tv"}:${r.tmdbId}`, Style.secondary, "🔔"));
     row.push(btn(r.status === "plex" || row.length ? "Details" : `Details: ${name}`, `aiw:status:${r.kind}:${r.tmdbId}`));
     return row;
   });
@@ -117,7 +133,9 @@ export interface LibRow {
 export function libraryCard(heading: string, items: LibRow[], footer: string, files?: CardPayload["files"], emptyQuery?: string): CardPayload {
   if (!items.length) {
     return {
-      embeds: [{ title: "❌ Not on Plex", description: `Nothing on Plex matches **${truncate(emptyQuery ?? "", 80)}**.\n-# ${footer}`, color: CardColors.muted }],
+      embeds: [
+        { title: "❌ Not on Plex", description: `Nothing on Plex matches **${truncate(emptyQuery ?? "", 80)}**.\n-# ${footer}`, color: CardColors.muted },
+      ],
       components: emptyQuery ? rows([[btn("Find it to request", `aiw:find:${emptyQuery.slice(0, 80)}`, Style.primary, "🔎")]]) : [],
     };
   }
@@ -127,7 +145,16 @@ export function libraryCard(heading: string, items: LibRow[], footer: string, fi
     color: r.loose ? CardColors.muted : CardColors.plex,
     ...(r.poster ? { thumbnail: { url: r.poster } } : {}),
   }));
-  const buttons = items.slice(0, 8).map((r) => (r.plexUrl ? linkBtn(short(r.title, 30), r.plexUrl, "▶️") : r.tmdbId ? btn(`Details: ${short(r.title, 30)}`, `aiw:status:${r.kind}:${r.tmdbId}`) : undefined)).filter((b): b is Button => Boolean(b));
+  const buttons = items
+    .slice(0, 8)
+    .map((r) =>
+      r.plexUrl
+        ? linkBtn(short(r.title, 30), r.plexUrl, "▶️")
+        : r.tmdbId
+          ? btn(`Details: ${short(r.title, 30)}`, `aiw:status:${r.kind}:${r.tmdbId}`)
+          : undefined,
+    )
+    .filter((b): b is Button => Boolean(b));
   return { content: heading, embeds, components: rows([buttons.slice(0, 4), buttons.slice(4, 8)].filter((g) => g.length)), files, ...(footer ? {} : {}) };
 }
 
@@ -155,11 +182,23 @@ export interface TitleBits {
 }
 
 export function titleCard(b: TitleBits): CardPayload {
-  const color = b.downloads.some((d) => d.stuck) ? CardColors.bad : b.downloads.length ? CardColors.dl : b.onPlex ? CardColors.plex : b.requestLines.length ? CardColors.wait : CardColors.none;
+  const color = b.downloads.some((d) => d.stuck)
+    ? CardColors.bad
+    : b.downloads.length
+      ? CardColors.dl
+      : b.onPlex
+        ? CardColors.plex
+        : b.requestLines.length
+          ? CardColors.wait
+          : CardColors.none;
   const lines: string[] = [...b.plexLines];
   if (b.requestLines.length) lines.push(...b.requestLines);
   for (const d of b.downloads.slice(0, 4)) {
-    lines.push(d.stuck ? `⚠️ **${d.what}** is stuck: ${truncate(d.stuck, 160)}` : `⬇️ ${b.downloads.length > 1 ? `${d.what} ` : "Downloading "}${bar(d.progress)}${d.eta ? ` · done ${d.eta}` : ""}`);
+    lines.push(
+      d.stuck
+        ? `⚠️ **${d.what}** is stuck: ${truncate(d.stuck, 160)}`
+        : `⬇️ ${b.downloads.length > 1 ? `${d.what} ` : "Downloading "}${bar(d.progress)}${d.eta ? ` · done ${d.eta}` : ""}`,
+    );
   }
   if (b.downloads.length > 4) lines.push(`…and ${b.downloads.length - 4} more downloading`);
   const fields: Json[] = [];
@@ -171,7 +210,15 @@ export function titleCard(b: TitleBits): CardPayload {
   else if (b.canFollow) buttons.push(btn("Notify me too", `seerr:${b.kind === "movie" ? "movie" : "tv"}:${b.tmdbId}`, Style.secondary, "🔔"));
   const stuck = b.downloads.find((d) => d.stuck);
   if (stuck) buttons.push(btn("Retry the download", `aiw:retry:${b.kind}:${b.tmdbId}:${stuck.queueId}`, Style.danger, "🔁"));
-  if (b.searchSeason !== undefined) buttons.push(btn(b.searchSeason === "all" ? "Search again" : `Search for season ${b.searchSeason}`, `aiw:search:${b.kind}:${b.tmdbId}${b.searchSeason === "all" ? "" : `:${b.searchSeason}`}`, Style.secondary, "🔎"));
+  if (b.searchSeason !== undefined)
+    buttons.push(
+      btn(
+        b.searchSeason === "all" ? "Search again" : `Search for season ${b.searchSeason}`,
+        `aiw:search:${b.kind}:${b.tmdbId}${b.searchSeason === "all" ? "" : `:${b.searchSeason}`}`,
+        Style.secondary,
+        "🔎",
+      ),
+    );
   return {
     embeds: [
       {
@@ -214,7 +261,10 @@ export function downloadsCard(items: DownloadRow[]): CardPayload {
     ...(d.poster ? { thumbnail: { url: d.poster } } : {}),
   }));
   if (items.length > 8) embeds.push({ title: `…and ${items.length - 8} more`, description: "", color: CardColors.muted } as never);
-  const retry = items.filter((d) => d.stuck && d.tmdbId).slice(0, 5).map((d) => btn(`Retry ${short(d.what, 30)}`, `aiw:retry:${d.kind}:${d.tmdbId}:${d.queueId}`, Style.danger, "🔁"));
+  const retry = items
+    .filter((d) => d.stuck && d.tmdbId)
+    .slice(0, 5)
+    .map((d) => btn(`Retry ${short(d.what, 30)}`, `aiw:retry:${d.kind}:${d.tmdbId}:${d.queueId}`, Style.danger, "🔁"));
   return {
     content: `⬇️ **${items.length} download${items.length === 1 ? "" : "s"}**${stuck ? ` · ⚠️ ${stuck} stuck` : ""}`,
     embeds,
@@ -241,7 +291,10 @@ export interface WatchRow extends LibRow {
 /** Picks with posters and Watch links, and "Something else" (same question, new picks). */
 export function watchCard(heading: string, picks: WatchRow[], again: string, files?: CardPayload["files"]): CardPayload {
   if (!picks.length) {
-    return { embeds: [{ title: "🍿 Nothing fits that", description: "Nothing on Plex matches all of that. Try fewer conditions.", color: CardColors.muted }], components: [] };
+    return {
+      embeds: [{ title: "🍿 Nothing fits that", description: "Nothing on Plex matches all of that. Try fewer conditions.", color: CardColors.muted }],
+      components: [],
+    };
   }
   const embeds = picks.map((r) => ({
     title: truncate(`${r.kind === "movie" ? "🎬" : "📺"} ${r.title}${r.year ? ` (${r.year})` : ""}`, 256),

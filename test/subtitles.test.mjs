@@ -28,12 +28,26 @@ function startBazarr() {
     const ep = () => B.episodes[q["episodeid[]"] ?? q.episodeid];
     const add = (item, lang, key) => {
       const path = `/media/${item.title}.${lang}.srt`;
-      item.subtitles = [...item.subtitles.filter((s) => s.code2 !== lang), { name: lang === "es" ? "Spanish" : "English", code2: lang, path, forced: false, hi: false }];
+      item.subtitles = [
+        ...item.subtitles.filter((s) => s.code2 !== lang),
+        { name: lang === "es" ? "Spanish" : "English", code2: lang, path, forced: false, hi: false },
+      ];
       item.missing_subtitles = item.missing_subtitles.filter((s) => s.code2 !== lang);
-      (B.history[key] ??= []).unshift({ action: 1, provider: "opensubtitles", subs_id: `sub-${B.calls.length}`, subtitles_path: path, language: { code2: lang } });
+      (B.history[key] ??= []).unshift({
+        action: 1,
+        provider: "opensubtitles",
+        subs_id: `sub-${B.calls.length}`,
+        subtitles_path: path,
+        language: { code2: lang },
+      });
     };
     if (p === "system/status") return send(200, { data: { bazarr_version: "1.5" } });
-    if (p === "system/languages") return send(200, [{ name: "English", code2: "en", enabled: true }, { name: "Spanish", code2: "es", enabled: true }, { name: "French", code2: "fr", enabled: false }]);
+    if (p === "system/languages")
+      return send(200, [
+        { name: "English", code2: "en", enabled: true },
+        { name: "Spanish", code2: "es", enabled: true },
+        { name: "French", code2: "fr", enabled: false },
+      ]);
     if (p === "movies" && req.method === "GET") return send(200, { data: movie() ? [movie()] : [], total: 1 });
     if (p === "episodes" && req.method === "GET") return send(200, { data: ep() ? [ep()] : [], total: 1 });
     if (p === "movies/subtitles" && req.method === "PATCH") {
@@ -58,7 +72,9 @@ function startBazarr() {
     if (p === "subtitles" && req.method === "PATCH") return send(204);
     send(404, { message: `no route ${req.method} ${p}` });
   });
-  return new Promise((r) => server.listen(0, "127.0.0.1", () => r({ base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((c) => server.close(c)) })));
+  return new Promise((r) =>
+    server.listen(0, "127.0.0.1", () => r({ base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((c) => server.close(c)) })),
+  );
 }
 
 before(async () => {
@@ -76,13 +92,34 @@ beforeEach(() => {
     calls: [],
     found: true,
     history: {},
-    movies: { 1: { radarrId: 1, title: "Heat", subtitles: [{ name: "English", code2: "en", path: null, embedded_track_id: 3 }], missing_subtitles: [{ name: "Spanish", code2: "es" }] } },
-    episodes: { 502: { sonarrSeriesId: 5, sonarrEpisodeId: 502, title: "Two", season: 1, episode: 2, subtitles: [], missing_subtitles: [{ name: "English", code2: "en" }] } },
+    movies: {
+      1: {
+        radarrId: 1,
+        title: "Heat",
+        subtitles: [{ name: "English", code2: "en", path: null, embedded_track_id: 3 }],
+        missing_subtitles: [{ name: "Spanish", code2: "es" }],
+      },
+    },
+    episodes: {
+      502: {
+        sonarrSeriesId: 5,
+        sonarrEpisodeId: 502,
+        title: "Two",
+        season: 1,
+        episode: 2,
+        subtitles: [],
+        missing_subtitles: [{ name: "English", code2: "en" }],
+      },
+    },
   });
 });
 
 function setup() {
-  const cfg = fakeConfig({ radarr: { url: `${arr.base}/radarr`, apiKey: "rk" }, sonarr: { url: `${arr.base}/sonarr`, apiKey: "rk" }, bazarr: { url: baz.base, apiKey: "bk", language: "en" } });
+  const cfg = fakeConfig({
+    radarr: { url: `${arr.base}/radarr`, apiKey: "rk" },
+    sonarr: { url: `${arr.base}/sonarr`, apiKey: "rk" },
+    bazarr: { url: baz.base, apiKey: "bk", language: "en" },
+  });
   const mod = subtitles({ cfg, services: buildServices(cfg) });
   const cmd = mod.commands[0];
   const ask = async (options, userId = "u1") => {
@@ -136,7 +173,15 @@ test("out of sync: re-times the file; built-in subtitles can't be", async () => 
   await env.ask({ title: "m:1", problem: "missing", language: "es" });
   const i = await env.ask({ title: "m:1", problem: "sync", language: "es" });
   assert.match(desc(i), /^🔧 Re-timing the Spanish subtitles/);
-  assert.deepEqual(B.calls.find((c) => c.path === "subtitles").query, { action: "sync", language: "es", path: "/media/Heat.es.srt", type: "movie", id: "1", forced: "False", hi: "False" });
+  assert.deepEqual(B.calls.find((c) => c.path === "subtitles").query, {
+    action: "sync",
+    language: "es",
+    path: "/media/Heat.es.srt",
+    type: "movie",
+    id: "1",
+    forced: "False",
+    hi: "False",
+  });
 });
 
 test("episodes, plain titles, buttons, the cooldown and clear errors", async () => {
@@ -145,7 +190,13 @@ test("episodes, plain titles, buttons, the cooldown and clear errors", async () 
   const ep = await env.ask({ title: "The Show", problem: "missing", season: 1, episode: 2 });
   assert.equal(json(ep.last().embeds[0]).title, "💬 Subtitles · The Show S01E02");
   assert.match(desc(ep), /^✅ Found English subtitles/);
-  assert.deepEqual(B.calls.find((c) => c.path === "episodes/subtitles").query, { seriesid: "5", episodeid: "502", language: "en", forced: "False", hi: "False" });
+  assert.deepEqual(B.calls.find((c) => c.path === "episodes/subtitles").query, {
+    seriesid: "5",
+    episodeid: "502",
+    language: "en",
+    forced: "False",
+    hi: "False",
+  });
   // A button on that card: the same episode.
   const t = await env.tap("subs:sync:en:e5.502", "u9");
   assert.match(desc(t), /^🔧 Re-timing the English subtitles/);
@@ -159,5 +210,8 @@ test("episodes, plain titles, buttons, the cooldown and clear errors", async () 
   const ac = fakeInteraction({ options: { __focused: "" } });
   ac.options.getFocused = () => ({ name: "language", value: "" });
   await env.cmd.autocomplete(ac);
-  assert.deepEqual(ac.log[0].c.map((x) => x.value), ["en", "es", "fr"]);
+  assert.deepEqual(
+    ac.log[0].c.map((x) => x.value),
+    ["en", "es", "fr"],
+  );
 });

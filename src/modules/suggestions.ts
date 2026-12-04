@@ -23,10 +23,9 @@ import {
   type Client,
   type MessageComponentInteraction,
   type ModalSubmitInteraction,
-  type SendableChannels,
 } from "discord.js";
 import { englishDataset, englishRecommendedTransformers, RegExpMatcher } from "obscenity";
-import { Colors, dm, truncate } from "../core/discord.js";
+import { Colors, dm, truncate, sendableChannel } from "../core/discord.js";
 import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
 import { TtlCache } from "../core/ttlCache.js";
@@ -109,7 +108,9 @@ export const suggestions: ModuleFactory = ({ cfg, store, client, access }) => {
     db.prepare("UPDATE suggestions SET status = ?, data = ? WHERE id = ?").run(s.status, JSON.stringify(rest), id);
   };
   const create = (s: Omit<Suggestion, "id">): Suggestion => {
-    const r = db.prepare("INSERT INTO suggestions (user_id, status, data, created_at) VALUES (?, ?, ?, ?)").run(s.userId, s.status, JSON.stringify(s), s.createdAt);
+    const r = db
+      .prepare("INSERT INTO suggestions (user_id, status, data, created_at) VALUES (?, ?, ?, ?)")
+      .run(s.userId, s.status, JSON.stringify(s), s.createdAt);
     return { ...s, id: Number(r.lastInsertRowid) };
   };
   const votes = (id: number) => (db.prepare("SELECT COUNT(*) AS n FROM suggestion_votes WHERE suggestion_id = ?").get(id) as { n: number }).n;
@@ -198,9 +199,9 @@ export const suggestions: ModuleFactory = ({ cfg, store, client, access }) => {
 
   async function sendTo(c: Client, channelId: string | undefined, payload: ReturnType<typeof postPayload> | ReturnType<typeof reviewPayload>) {
     if (!channelId) return null;
-    const ch = await c.channels.fetch(channelId).catch(() => null);
-    if (!ch?.isSendable()) return null;
-    return (ch as SendableChannels).send(payload).catch((err) => {
+    const ch = await sendableChannel(c, channelId);
+    if (!ch) return null;
+    return ch.send(payload).catch((err) => {
       log.warn(`suggestions: couldn't post in ${channelId}: ${(err as Error).message}`);
       return null;
     });
@@ -369,7 +370,8 @@ export const suggestions: ModuleFactory = ({ cfg, store, client, access }) => {
     if (!s || s.status === "removed") return void (await i.reply({ content: "That suggestion is gone.", flags: MessageFlags.Ephemeral }));
 
     if (action === "vote") {
-      if (s.status === "done" || s.status === "declined") return void (await i.reply({ content: "Voting's closed on this one.", flags: MessageFlags.Ephemeral }));
+      if (s.status === "done" || s.status === "declined")
+        return void (await i.reply({ content: "Voting's closed on this one.", flags: MessageFlags.Ephemeral }));
       const had = db.prepare("DELETE FROM suggestion_votes WHERE suggestion_id = ? AND user_id = ?").run(s.id, i.user.id).changes > 0;
       if (!had) db.prepare("INSERT OR IGNORE INTO suggestion_votes (suggestion_id, user_id) VALUES (?, ?)").run(s.id, i.user.id);
       await i.update(postPayload(s));
@@ -446,7 +448,10 @@ export const suggestions: ModuleFactory = ({ cfg, store, client, access }) => {
       s.decidedBy = i.user.id;
       const link = await publish(s);
       if (!link) {
-        await i.followUp({ content: "⚠️ I couldn't post in the suggestions channel. Set it with `/setup channels suggestions:#…` and check my permissions there.", flags: MessageFlags.Ephemeral });
+        await i.followUp({
+          content: "⚠️ I couldn't post in the suggestions channel. Set it with `/setup channels suggestions:#…` and check my permissions there.",
+          flags: MessageFlags.Ephemeral,
+        });
         return;
       }
       await notifyAuthor(s);
@@ -497,7 +502,10 @@ export const suggestions: ModuleFactory = ({ cfg, store, client, access }) => {
         execute: async (i) => {
           const on = i.options.getString("mode", true) === "on";
           if (on && !cfg.channels.admin) {
-            return void (await i.reply({ content: "Set an admin channel first (`/setup channels admin:#channel`): that's where suggestions wait for review.", flags: MessageFlags.Ephemeral }));
+            return void (await i.reply({
+              content: "Set an admin channel first (`/setup channels admin:#channel`): that's where suggestions wait for review.",
+              flags: MessageFlags.Ephemeral,
+            }));
           }
           store.kvSet(SETTINGS_KEY, { ...settings(), review: on });
           log.info(`suggestions: review ${on ? "on" : "off"} (${i.user.id})`);
@@ -524,11 +532,17 @@ export const suggestions: ModuleFactory = ({ cfg, store, client, access }) => {
           const lines = rows
             .map((r) => ({ s: load(r.id)!, n: r.n }))
             .map(({ s, n }) => {
-              const where = s.channelId && s.messageId ? ` · [open](${channelLink(s.channelId, s.messageId)})` : s.status === "pending" ? " · waiting for review" : "";
+              const where =
+                s.channelId && s.messageId ? ` · [open](${channelLink(s.channelId, s.messageId)})` : s.status === "pending" ? " · waiting for review" : "";
               return `**👍 ${n}** · #${s.id} ${truncate(s.title, 70)} · ${mention(s.userId)}${s.status === "considering" ? " · 👀" : ""}${where}`;
             });
           await i.reply({
-            embeds: [new EmbedBuilder().setColor(Colors.info).setTitle("💡 Top suggestions").setDescription(truncate(lines.join("\n") || "No open suggestions.", 4000))],
+            embeds: [
+              new EmbedBuilder()
+                .setColor(Colors.info)
+                .setTitle("💡 Top suggestions")
+                .setDescription(truncate(lines.join("\n") || "No open suggestions.", 4000)),
+            ],
             flags: MessageFlags.Ephemeral,
             allowedMentions: { parse: [] },
           });

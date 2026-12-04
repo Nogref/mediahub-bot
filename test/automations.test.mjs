@@ -139,7 +139,13 @@ test("diagnose: what's stuck and what isn't", () => {
   assert.equal(dx({ status: "paused" }).kind, "ok");
   assert.equal(dx({ status: "queued", estimatedCompletionTime: undefined }).kind, "ok");
   assert.deepEqual([dx({ trackedDownloadState: "failedPending" }).kind, dx({ trackedDownloadState: "failedPending" }).search], ["drop", true]);
-  const msg = (m) => ({ trackedDownloadState: "importBlocked", trackedDownloadStatus: "warning", status: "completed", sizeleft: 0, statusMessages: [{ title: "x", messages: [m] }] });
+  const msg = (m) => ({
+    trackedDownloadState: "importBlocked",
+    trackedDownloadStatus: "warning",
+    status: "completed",
+    sizeleft: 0,
+    statusMessages: [{ title: "x", messages: [m] }],
+  });
   assert.equal(dx(msg("Found matching movie via grab history, but release was matched to movie by ID. Manual Import required.")).kind, "import");
   const notUp = dx(msg("Not an upgrade for existing movie file. Existing quality: Bluray-1080p."));
   assert.deepEqual([notUp.kind, notUp.search], ["drop", false]);
@@ -157,7 +163,16 @@ test("diagnose: what's stuck and what isn't", () => {
 
 test("Sonarr season packs are one download, with all their episodes", () => {
   const [, sonarr] = appsFor();
-  const recs = [1, 2, 3].map((n) => ({ id: 100 + n, downloadId: "PACK", title: "Show.S01.1080p", episodeId: 500 + n, seriesId: 5, series: { id: 5, title: "Show", tvdbId: 77 }, episode: { id: 500 + n, seasonNumber: 1, episodeNumber: n }, status: "failed" }));
+  const recs = [1, 2, 3].map((n) => ({
+    id: 100 + n,
+    downloadId: "PACK",
+    title: "Show.S01.1080p",
+    episodeId: 500 + n,
+    seriesId: 5,
+    series: { id: 5, title: "Show", tvdbId: 77 },
+    episode: { id: 500 + n, seasonNumber: 1, episodeNumber: n },
+    status: "failed",
+  }));
   const [g] = groupQueue(sonarr, recs);
   assert.deepEqual(g.ids, [101, 102, 103]);
   assert.deepEqual(g.episodeIds, [501, 502, 503]);
@@ -170,12 +185,52 @@ test("queue doctor: failed â†’ remove, blocklist, search; import-blocked by ID â
   const store = new Store(tmpDir());
   S.radarr.queue = [
     qRec({ id: 1, downloadId: "FAIL", trackedDownloadState: "failedPending", title: "Dune.Failed" }),
-    qRec({ id: 2, downloadId: "BYID", trackedDownloadState: "importBlocked", trackedDownloadStatus: "warning", status: "completed", sizeleft: 0, movieId: 8, movie: { id: 8, title: "Heat", year: 1995, tmdbId: 949 }, statusMessages: [{ title: "x", messages: ["Release was matched to movie by ID. Manual Import required."] }] }),
-    qRec({ id: 3, downloadId: "NOTUP", trackedDownloadState: "importBlocked", trackedDownloadStatus: "warning", status: "completed", sizeleft: 0, movieId: 9, movie: { id: 9, title: "Alien", year: 1979, tmdbId: 348 }, statusMessages: [{ title: "x", messages: ["Not an upgrade for existing movie file"] }] }),
-    qRec({ id: 4, downloadId: "ODD", trackedDownloadState: "importBlocked", trackedDownloadStatus: "warning", status: "completed", sizeleft: 0, movieId: 10, movie: { id: 10, title: "Odd", year: 2000, tmdbId: 1 }, statusMessages: [{ title: "x", messages: ["A brand new problem"] }] }),
+    qRec({
+      id: 2,
+      downloadId: "BYID",
+      trackedDownloadState: "importBlocked",
+      trackedDownloadStatus: "warning",
+      status: "completed",
+      sizeleft: 0,
+      movieId: 8,
+      movie: { id: 8, title: "Heat", year: 1995, tmdbId: 949 },
+      statusMessages: [{ title: "x", messages: ["Release was matched to movie by ID. Manual Import required."] }],
+    }),
+    qRec({
+      id: 3,
+      downloadId: "NOTUP",
+      trackedDownloadState: "importBlocked",
+      trackedDownloadStatus: "warning",
+      status: "completed",
+      sizeleft: 0,
+      movieId: 9,
+      movie: { id: 9, title: "Alien", year: 1979, tmdbId: 348 },
+      statusMessages: [{ title: "x", messages: ["Not an upgrade for existing movie file"] }],
+    }),
+    qRec({
+      id: 4,
+      downloadId: "ODD",
+      trackedDownloadState: "importBlocked",
+      trackedDownloadStatus: "warning",
+      status: "completed",
+      sizeleft: 0,
+      movieId: 10,
+      movie: { id: 10, title: "Odd", year: 2000, tmdbId: 1 },
+      statusMessages: [{ title: "x", messages: ["A brand new problem"] }],
+    }),
     qRec({ id: 5, downloadId: "FINE", estimatedCompletionTime: iso(now + HOUR) }),
   ];
-  S.radarr.manual.BYID = [{ path: "/dl/Heat.mkv", folderName: "Heat", movie: { id: 8 }, quality: { quality: { name: "Bluray-1080p" } }, languages: [{ id: 1 }], rejections: [], downloadId: "BYID" }];
+  S.radarr.manual.BYID = [
+    {
+      path: "/dl/Heat.mkv",
+      folderName: "Heat",
+      movie: { id: 8 },
+      quality: { quality: { name: "Bluray-1080p" } },
+      languages: [{ id: 1 }],
+      rejections: [],
+      downloadId: "BYID",
+    },
+  ];
   const doctor = new QueueDoctor({ apps: appsFor(), store, stallHours: 6, maxTries: 3, now: () => now });
 
   // First sighting: nothing yet (Radarr gets a chance to handle failures itself).
@@ -199,7 +254,10 @@ test("queue doctor: failed â†’ remove, blocklist, search; import-blocked by ID â
   const del = calls("DELETE", "/radarr/api/v3/queue/1")[0];
   assert.deepEqual(del.query, { removeFromClient: "true", blocklist: "true", skipRedownload: "true" });
   const cmds = calls("POST", "/command").map((c) => c.body);
-  assert.deepEqual(cmds.find((c) => c.name === "MoviesSearch"), { name: "MoviesSearch", movieIds: [7] });
+  assert.deepEqual(
+    cmds.find((c) => c.name === "MoviesSearch"),
+    { name: "MoviesSearch", movieIds: [7] },
+  );
   const imp = cmds.find((c) => c.name === "ManualImport");
   assert.equal(imp.files[0].movieId, 8);
   assert.equal(imp.files[0].path, "/dl/Heat.mkv");
@@ -225,7 +283,17 @@ test("queue doctor: gives the AI helper one go at a problem it has no rule for, 
     now: () => now,
     aiFix: () => async (q) => (asked.push(q), { fixed: true, summary: "removed it and grabbed another release." }),
   });
-  S.radarr.queue = [qRec({ id: 4, downloadId: "ODD", trackedDownloadState: "importBlocked", trackedDownloadStatus: "warning", status: "completed", sizeleft: 0, statusMessages: [{ title: "x", messages: ["A brand new problem"] }] })];
+  S.radarr.queue = [
+    qRec({
+      id: 4,
+      downloadId: "ODD",
+      trackedDownloadState: "importBlocked",
+      trackedDownloadStatus: "warning",
+      status: "completed",
+      sizeleft: 0,
+      statusMessages: [{ title: "x", messages: ["A brand new problem"] }],
+    }),
+  ];
   await doctor.run();
   now += 31 * 60_000;
   const r = await doctor.run();
@@ -249,7 +317,18 @@ test("queue doctor: gives the AI helper one go at a problem it has no rule for, 
 // ---- bad files ---------------------------------------------------------------------------------
 
 test("bad files: camera copies, cut-off files, wrong audio and broken files are spotted; good ones pass", () => {
-  const ok = { kind: "movie", size: 8e9, runtimeSec: 155 * 60, expectedMin: 156, audio: ["English"], original: "English", quality: "Bluray-1080p", release: "Dune.2021.1080p.BluRay", mediaInfo: true, hasVideo: true };
+  const ok = {
+    kind: "movie",
+    size: 8e9,
+    runtimeSec: 155 * 60,
+    expectedMin: 156,
+    audio: ["English"],
+    original: "English",
+    quality: "Bluray-1080p",
+    release: "Dune.2021.1080p.BluRay",
+    mediaInfo: true,
+    hasVideo: true,
+  };
   assert.deepEqual(inspect(ok, ["English"]), []);
   assert.match(inspect({ ...ok, quality: "CAM" }, [])[0], /camera copy/);
   assert.match(inspect({ ...ok, quality: "Unknown", release: "Dune.2021.HDCAM.x264-NOGRP" }, [])[0], /camera copy/);
@@ -257,7 +336,11 @@ test("bad files: camera copies, cut-off files, wrong audio and broken files are 
   assert.match(inspect({ ...ok, runtimeSec: 52 * 60 }, [])[0], /only 52 min long, but the movie runs 2 h 36 min/);
   assert.deepEqual(inspect({ ...ok, runtimeSec: 140 * 60 }, []), [], "a bit shorter is fine (credits, PAL speed-up)");
   assert.match(inspect({ ...ok, audio: ["German", "Russian"] }, ["English"])[0], /only has German \/ Russian audio \(the movie is in English\)/);
-  assert.deepEqual(inspect({ ...ok, audio: ["English"], original: "Japanese" }, ["English"]), [], "an English dub of a Japanese film is fine when English is allowed");
+  assert.deepEqual(
+    inspect({ ...ok, audio: ["English"], original: "Japanese" }, ["English"]),
+    [],
+    "an English dub of a Japanese film is fine when English is allowed",
+  );
   assert.deepEqual(inspect({ ...ok, audio: [] }, ["English"]), [], "unknown audio isn't flagged");
   assert.match(inspect({ ...ok, size: 12 * 1024 ** 2 }, [])[0], /empty or broken \(12 MB/);
   assert.match(inspect({ ...ok, hasVideo: false, runtimeSec: 0 }, [])[0], /no video track/);
@@ -280,11 +363,40 @@ test("bad files: new imports are checked once, flagged for an OK, and replacing 
     { id: 90, eventType: "downloadFolderImported", movieId: 7, downloadId: "CAMDL", sourceTitle: "Dune.2021.HDCAM-X", date: iso(Date.now()) },
     { id: 91, eventType: "grabbed", movieId: 7, downloadId: "CAMDL", sourceTitle: "Dune.2021.HDCAM-X", date: iso(Date.now()) },
   ];
-  S.radarr.movies["7"] = { id: 7, title: "Dune", year: 2021, runtime: 155, originalLanguage: { name: "English" }, movieFile: { id: 70, size: 2e9, quality: { quality: { name: "CAM" } }, sceneName: "Dune.2021.HDCAM-X", mediaInfo: { runTime: "2:35:00", audioLanguages: "eng", videoCodec: "x264" } } };
+  S.radarr.movies["7"] = {
+    id: 7,
+    title: "Dune",
+    year: 2021,
+    runtime: 155,
+    originalLanguage: { name: "English" },
+    movieFile: {
+      id: 70,
+      size: 2e9,
+      quality: { quality: { name: "CAM" } },
+      sceneName: "Dune.2021.HDCAM-X",
+      mediaInfo: { runTime: "2:35:00", audioLanguages: "eng", videoCodec: "x264" },
+    },
+  };
   S.radarr.histMovie = [{ id: 91, eventType: "grabbed", downloadId: "CAMDL", date: iso(Date.now()) }];
-  S.sonarr.history = [{ id: 92, eventType: "downloadFolderImported", seriesId: 5, episodeId: 501, downloadId: "EPDL", sourceTitle: "Show.S01E01", series: { id: 5, title: "Show" } }];
+  S.sonarr.history = [
+    {
+      id: 92,
+      eventType: "downloadFolderImported",
+      seriesId: 5,
+      episodeId: 501,
+      downloadId: "EPDL",
+      sourceTitle: "Show.S01E01",
+      series: { id: 5, title: "Show" },
+    },
+  ];
   S.sonarr.episodes["501"] = { id: 501, seasonNumber: 1, episodeNumber: 1, episodeFileId: 51 };
-  S.sonarr.files["51"] = { id: 51, size: 1.5e9, quality: { quality: { name: "WEBDL-1080p" } }, sceneName: "Show.S01E01.1080p", mediaInfo: { runTime: "58:00", audioLanguages: "English", videoCodec: "h264" } };
+  S.sonarr.files["51"] = {
+    id: 51,
+    size: 1.5e9,
+    quality: { quality: { name: "WEBDL-1080p" } },
+    sceneName: "Show.S01E01.1080p",
+    mediaInfo: { runTime: "58:00", audioLanguages: "English", videoCodec: "h264" },
+  };
   S.sonarr.series["5"] = { id: 5, runtime: 60, originalLanguage: { name: "English" } };
 
   const flagged = [];
@@ -326,7 +438,10 @@ test("missing search: aired episodes and released movies, backs off, and says wh
   const r1 = await filler.run();
   assert.match(r1.lines.join(), /Searched for 2 missing: Show \(1 episode\), 1 movie/);
   const cmds = S.calls.filter((c) => c.method === "POST" && c.path.endsWith("/command")).map((c) => c.body);
-  assert.deepEqual(cmds, [{ name: "MoviesSearch", movieIds: [2] }, { name: "EpisodeSearch", episodeIds: [503] }]);
+  assert.deepEqual(cmds, [
+    { name: "MoviesSearch", movieIds: [2] },
+    { name: "EpisodeSearch", episodeIds: [503] },
+  ]);
 
   // Within the back-off: nothing new.
   now += 6 * HOUR;
@@ -360,7 +475,7 @@ test("health watch: re-tests failing indexers first, reports what's still wrong,
   const r2 = await watch.run();
   assert.equal(r2.level, "warn");
   assert.match(r2.lines.join("\n"), /Radarr: Indexers unavailable.*re-tested it, but it's still failing/);
-  assert.match(r2.lines.join("\n"), /Disk \/tv is nearly full: 30.0 GB free of 400 GB/);
+  assert.match(r2.lines.join("\n"), /Disk \/tv is nearly full: 30 GB free of 400 GB/);
   assert.equal((await watch.run()).lines.length, 0, "said once");
 
   // Plex remote access drops (it worked before), the indexer recovers, the disk gets room.
@@ -411,7 +526,16 @@ function moduleEnv(extra = {}) {
   const client = fakeClient();
   client.token = "x";
   const subs = [];
-  const ctx = { cfg, store, client, services: {}, notifier: { subscribe: (fn) => subs.push(fn) }, access: { isAdmin: (i) => i.admin === true }, hooks: {}, bus: { on() {}, emit() {} } };
+  const ctx = {
+    cfg,
+    store,
+    client,
+    services: {},
+    notifier: { subscribe: (fn) => subs.push(fn) },
+    access: { isAdmin: (i) => i.admin === true },
+    hooks: {},
+    bus: { on() {}, emit() {} },
+  };
   const mod = automations(ctx);
   return { cfg, store, client, mod, subs };
 }
@@ -436,20 +560,36 @@ test("approvals: a flagged file is posted with Replace / Keep, pushed with signe
   const mails = [];
   const env = moduleEnv();
   const outbox = new Outbox({
-    cfg: { ...env.cfg, ntfy: { url: `${base}/ntfy/x/x/x`, topic: "admin-topic", token: "tk" }, email: { host: "h", port: 587, secure: false, from: "bot@x", adminTo: ["boss@x.com"] } },
+    cfg: {
+      ...env.cfg,
+      ntfy: { url: `${base}/ntfy/x/x/x`, topic: "admin-topic", token: "tk" },
+      email: { host: "h", port: 587, secure: false, from: "bot@x", adminTo: ["boss@x.com"] },
+    },
     store: env.store,
     mailer: { sendMail: async (m) => mails.push(m) },
   });
   setOutbox(outbox);
   S.radarr.movies["7"] = { id: 7, title: "Dune", year: 2021, movieFile: { id: 70 } };
-  const file = { app: "radarr", label: "Dune (2021)", problems: ["it's a camera copy (CAM / telesync) recorded in a cinema"], fileId: 70, movieId: 7, downloadId: "CAMDL", release: "Dune.2021.HDCAM-X", size: 2e9 };
+  const file = {
+    app: "radarr",
+    label: "Dune (2021)",
+    problems: ["it's a camera copy (CAM / telesync) recorded in a cinema"],
+    fileId: 70,
+    movieId: 7,
+    downloadId: "CAMDL",
+    release: "Dune.2021.HDCAM-X",
+    size: 2e9,
+  };
   assert.equal(await env.mod.flag(file), "new");
   assert.equal(await env.mod.flag(file), "known", "asked once per file");
 
   // Discord: posted in the admin channel with buttons.
   const post = env.client.sent.find((s) => s.channelId === "c-admin");
   const comps = post.payload.components[0].toJSON().components;
-  assert.deepEqual(comps.map((c) => c.custom_id), [`auto:yes:${env.mod.approvals.pending()[0].id}`, `auto:no:${env.mod.approvals.pending()[0].id}`]);
+  assert.deepEqual(
+    comps.map((c) => c.custom_id),
+    [`auto:yes:${env.mod.approvals.pending()[0].id}`, `auto:no:${env.mod.approvals.pending()[0].id}`],
+  );
   // Push: high priority, with buttons that act directly.
   await new Promise((r) => setTimeout(r, 100));
   const push = S.ntfy.at(-1);
@@ -520,7 +660,11 @@ test("outbox: admin alerts are batched into one email, pushes go out from the pu
   const mails = [];
   const store = new Store(tmpDir());
   const o = new Outbox({
-    cfg: { email: { host: "h", port: 587, secure: false, from: "bot@x", adminTo: ["a@x.com", "b@x.com"] }, ntfy: { url: `${base}/ntfy/x/x/x`, topic: "adm" }, alerts: { emailLevel: "info", pushLevel: "warn", digestMinutes: 5 } },
+    cfg: {
+      email: { host: "h", port: 587, secure: false, from: "bot@x", adminTo: ["a@x.com", "b@x.com"] },
+      ntfy: { url: `${base}/ntfy/x/x/x`, topic: "adm" },
+      alerts: { emailLevel: "info", pushLevel: "warn", digestMinutes: 5 },
+    },
     store,
     mailer: { sendMail: async (m) => mails.push(m) },
     serverName: () => "Nogref's Plex",
@@ -529,7 +673,11 @@ test("outbox: admin alerts are batched into one email, pushes go out from the pu
   o.admin({ level: "error", title: "Radarr is down", key: "k1" });
   o.admin({ level: "error", title: "Radarr is down", key: "k1" });
   await new Promise((r) => setTimeout(r, 100));
-  assert.deepEqual(S.ntfy.filter((n) => n.topic === "adm").map((n) => n.title), ["Radarr is down"], "info isn't pushed; the duplicate is dropped");
+  assert.deepEqual(
+    S.ntfy.filter((n) => n.topic === "adm").map((n) => n.title),
+    ["Radarr is down"],
+    "info isn't pushed; the duplicate is dropped",
+  );
   assert.equal(mails.length, 0, "email waits for the digest");
   await o.flushDigest();
   assert.equal(mails.length, 1);
@@ -545,7 +693,11 @@ test("outbox: personal updates follow /notify, fall back when Discord can't reac
   const mails = [];
   const store = new Store(tmpDir());
   const o = new Outbox({
-    cfg: { email: { host: "h", port: 587, secure: false, from: "bot@x", adminTo: [] }, ntfy: { url: `${base}/ntfy/x/x/x` }, alerts: { emailLevel: "info", pushLevel: "warn", digestMinutes: 5 } },
+    cfg: {
+      email: { host: "h", port: 587, secure: false, from: "bot@x", adminTo: [] },
+      ntfy: { url: `${base}/ntfy/x/x/x` },
+      alerts: { emailLevel: "info", pushLevel: "warn", digestMinutes: 5 },
+    },
     store,
     mailer: { sendMail: async (m) => mails.push(m) },
   });
@@ -589,7 +741,11 @@ test("outbox: personal updates follow /notify, fall back when Discord can't reac
 test("outbox: Discord markup becomes readable text and simple HTML", () => {
   assert.equal(discordText("<@123> asked in <#9> <@&5>\n-# small print"), "someone asked in the Discord channel\nsmall print");
   assert.match(discordText("<t:1700000000:R>"), /ago$/);
-  const note = noteFromPayload({ content: "Hi", embeds: [{ data: { title: "T", description: "D", fields: [{ name: "F", value: "V" }] } }], components: [{ components: [{ url: "https://x.example", label: "Open" }] }] });
+  const note = noteFromPayload({
+    content: "Hi",
+    embeds: [{ data: { title: "T", description: "D", fields: [{ name: "F", value: "V" }] } }],
+    components: [{ components: [{ url: "https://x.example", label: "Open" }] }],
+  });
   assert.deepEqual(note, { title: undefined, text: "Hi\n\n**T**\n\nD\n\n**F:** V", link: "https://x.example" });
   assert.equal(mdHtml("**a** <script> [x](https://y.example)"), '<b>a</b> &lt;script&gt; <a href="https://y.example">x</a>');
 });

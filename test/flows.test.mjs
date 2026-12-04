@@ -72,19 +72,63 @@ function click(registry, customId, extra = {}) {
 test("command set: everything registers, gates set, admin-only commands hidden from members", () => {
   const { registry } = setup();
   const usages = registry.help.map((h) => h.usage).sort();
-  assert.deepEqual(usages, [
-    "/admin aurral link", "/admin auto approvals", "/admin auto off", "/admin auto on", "/admin auto run", "/admin auto status",
-    "/admin plex linked", "/admin plex unlink",
-    "/admin redownloads approvals", "/admin redownloads ban", "/admin redownloads history", "/admin redownloads overview",
-    "/admin redownloads pause", "/admin redownloads plexcheck", "/admin redownloads resume", "/admin redownloads unban",
-    "/admin suggestions review", "/admin suggestions top",
-    "/aurral", "/help", "/invite aurral", "/invite create", "/invite list", "/invite revoke",
-    "/pings", "/plex", "/plezy", "/random movie", "/redownload start", "/redownload status", "/report",
-    "/request album", "/request collection", "/request movie", "/request series", "/requests",
-    "/setup announcements", "/setup channels", "/setup commands-only", "/setup edit", "/setup help", "/setup links", "/setup pings", "/setup plezy", "/setup reset", "/setup show",
-    "/setup stats", "/setup statusboard", "/setup welcome",
-    "/stats", "/status", "/suggest",
-  ].sort());
+  assert.deepEqual(
+    usages,
+    [
+      "/admin aurral link",
+      "/admin auto approvals",
+      "/admin auto off",
+      "/admin auto on",
+      "/admin auto run",
+      "/admin auto status",
+      "/admin plex linked",
+      "/admin plex unlink",
+      "/admin redownloads approvals",
+      "/admin redownloads ban",
+      "/admin redownloads history",
+      "/admin redownloads overview",
+      "/admin redownloads pause",
+      "/admin redownloads plexcheck",
+      "/admin redownloads resume",
+      "/admin redownloads unban",
+      "/admin suggestions review",
+      "/admin suggestions top",
+      "/aurral",
+      "/help",
+      "/invite aurral",
+      "/invite create",
+      "/invite list",
+      "/invite revoke",
+      "/pings",
+      "/plex",
+      "/plezy",
+      "/random movie",
+      "/redownload start",
+      "/redownload status",
+      "/report",
+      "/request album",
+      "/request collection",
+      "/request movie",
+      "/request series",
+      "/requests",
+      "/setup announcements",
+      "/setup channels",
+      "/setup commands-only",
+      "/setup edit",
+      "/setup help",
+      "/setup links",
+      "/setup pings",
+      "/setup plezy",
+      "/setup reset",
+      "/setup show",
+      "/setup stats",
+      "/setup statusboard",
+      "/setup welcome",
+      "/stats",
+      "/status",
+      "/suggest",
+    ].sort(),
+  );
   const gated = Object.fromEntries(registry.help.filter((h) => h.gate).map((h) => [h.usage, h.gate]));
   for (const u of ["/invite create", "/invite list", "/invite revoke", "/invite aurral"]) assert.equal(gated[u], "inviter", u);
   for (const u of usages.filter((x) => x.startsWith("/setup ") || x.startsWith("/admin "))) assert.equal(gated[u], "admin", u);
@@ -104,10 +148,32 @@ test("missing services drop their commands", () => {
   const { registry } = setup({ lidarr: undefined, aurral: undefined, wizarr: undefined, plex: undefined, channels: { notify: "c" } });
   const usages = registry.help.map((h) => h.usage).sort();
   assert.deepEqual(usages, [
-    "/admin suggestions review", "/admin suggestions top",
-    "/help", "/pings", "/plezy", "/report", "/request collection", "/request movie", "/request series", "/requests",
-    "/setup announcements", "/setup channels", "/setup commands-only", "/setup edit", "/setup help", "/setup links", "/setup pings", "/setup plezy", "/setup reset", "/setup show", "/setup stats", "/setup statusboard", "/setup welcome",
-    "/stats", "/status", "/suggest",
+    "/admin suggestions review",
+    "/admin suggestions top",
+    "/help",
+    "/pings",
+    "/plezy",
+    "/report",
+    "/request collection",
+    "/request movie",
+    "/request series",
+    "/requests",
+    "/setup announcements",
+    "/setup channels",
+    "/setup commands-only",
+    "/setup edit",
+    "/setup help",
+    "/setup links",
+    "/setup pings",
+    "/setup plezy",
+    "/setup reset",
+    "/setup show",
+    "/setup stats",
+    "/setup statusboard",
+    "/setup welcome",
+    "/stats",
+    "/status",
+    "/suggest",
   ]);
 });
 
@@ -157,7 +223,10 @@ test("/request movie: search → buttons → request attributed to mapped Seerr 
   assert.doesNotMatch(JSON.stringify(tracked), JARGON);
   const dm = client.dms.find((d) => d.to === "u1");
   assert.match(json(dm.payload.embeds[0]).title, /The Matrix \(1999\)/);
-  assert.deepEqual(dm.payload.components[0].toJSON().components.map((b) => b.custom_id), [`rqt:refresh:${store.pendingRequests()[0].id}`]);
+  assert.deepEqual(
+    dm.payload.components[0].toJSON().components.map((b) => b.custom_id),
+    [`rqt:refresh:${store.pendingRequests()[0].id}`],
+  );
   assert.equal(client.sent.length, 0, "nothing posted in announcements");
   const [row] = store.pendingRequests();
   assert.equal(row.tmdbId, 603);
@@ -218,7 +287,7 @@ test("/request album falls back to Aurral when Lidarr is unreachable", async () 
   await settle();
   const done = json(c.last().embeds[0]);
   assert.match(done.description, /✅ Found a copy\n▶️ Starting the download…/);
-  assert.doesNotMatch(`${c.last().content} ${done.description}`, JARGON, "the album itself is called \"Aurral Album\" in the mock");
+  assert.doesNotMatch(`${c.last().content} ${done.description}`, JARGON, 'the album itself is called "Aurral Album" in the mock');
   assert.equal(store.pendingRequests()[0].aurralAlbumId, "lib-1");
   assert.equal(store.pendingRequests()[0].target, "aurral");
   mock.state.aurralStatus = undefined;
@@ -243,7 +312,10 @@ test("/invite: admin gate, create with options, list, revoke by name", async () 
   const card = json(c.last().embeds[0]);
   assert.match(card.description, /https:\/\/join\.example\.com\/j\/CODE\d+XYZ/);
   assert.equal(card.fields.find((f) => f.name === "Uses").value, "Single use");
-  assert.ok(client.sent.some((s) => s.channelId === "c-admin" && /created invite \*\*bob\*\*/.test(s.payload.content)), "audit posted");
+  assert.ok(
+    client.sent.some((s) => s.channelId === "c-admin" && /created invite \*\*bob\*\*/.test(s.payload.content)),
+    "audit posted",
+  );
 
   const dup = await slash(registry, "invite", "create", { name: "BOB" }, admin);
   assert.match(dup.last().content, /already an active invite called/);
@@ -428,7 +500,13 @@ test("/requests shows live progress from Seerr and Lidarr", async () => {
 test("/report files a Seerr issue and DMs the reporter when Seerr resolves it", async () => {
   mock.state.issueStatus = 1;
   const { registry, client, notifier } = setup();
-  const i = await slash(registry, "report", null, { title: "movie:604", problem: "audio", details: "French audio", season: null, episode: null }, { userId: "u1" });
+  const i = await slash(
+    registry,
+    "report",
+    null,
+    { title: "movie:604", problem: "audio", details: "French audio", season: null, episode: null },
+    { userId: "u1" },
+  );
   const post = mock.calls.filter((x) => x.path === "/seerr/api/v1/issue").at(-1);
   assert.deepEqual(post.body, { issueType: 2, message: "French audio", mediaId: 12, userId: 2 });
   assert.match(i.last().content, /Reported \*\*The Matrix Reloaded \(2003\)\*\* to Seerr \(issue #31\)/);
@@ -452,20 +530,44 @@ test("pings: welcome setup creates roles, buttons toggle them, announcements pin
   const guild = fakeGuild(client);
   const run = async (name, sub, options, extra = {}) => {
     const i = fakeInteraction({ options: { ...options, __sub: sub }, ...extra });
-    Object.assign(i, { commandName: name, guildId: "g1", guild, channelId: "c-general", isChatInputCommand: () => true, isAutocomplete: () => false, isMessageComponent: () => false, isModalSubmit: () => false, isRepliable: () => true });
+    Object.assign(i, {
+      commandName: name,
+      guildId: "g1",
+      guild,
+      channelId: "c-general",
+      isChatInputCommand: () => true,
+      isAutocomplete: () => false,
+      isMessageComponent: () => false,
+      isModalSubmit: () => false,
+      isRepliable: () => true,
+    });
     await registry.handle(i);
     return i;
   };
   const press = async (customId, userId = "m1") => {
     const b = fakeInteraction({ customId, userId });
-    Object.assign(b, { guildId: "g1", guild, isChatInputCommand: () => false, isAutocomplete: () => false, isMessageComponent: () => true, isModalSubmit: () => false, isRepliable: () => true });
+    Object.assign(b, {
+      guildId: "g1",
+      guild,
+      isChatInputCommand: () => false,
+      isAutocomplete: () => false,
+      isMessageComponent: () => true,
+      isModalSubmit: () => false,
+      isRepliable: () => true,
+    });
     await registry.handle(b);
     return b;
   };
 
   // Announcements are off by default: only Server status pings are offered.
   const off = await run("pings", undefined, {}, { userId: "m1" });
-  assert.deepEqual(off.last().components[0].toJSON().components.map((b) => b.custom_id), ["optin:status:e"]);
+  assert.deepEqual(
+    off
+      .last()
+      .components[0].toJSON()
+      .components.map((b) => b.custom_id),
+    ["optin:status:e"],
+  );
   const a = await run("setup", "announcements", { mode: "on" }, { roles: ["admin-role"] });
   assert.match(a.last().content, /Announcements are \*\*on\*\*/);
 
@@ -523,7 +625,13 @@ test("posts: edit form is pre-filled, saving updates the live post, oversize tex
   await run("setup", "links", { plezy_relay: "https://relay.example.com" }, admin);
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(cfg.links.plezyRelay, "https://relay.example.com");
-  assert.match(liveMsg.edits.at(-1).embeds.map((e) => e.toJSON().description).join("\n"), /`https:\/\/relay\.example\.com`/);
+  assert.match(
+    liveMsg.edits
+      .at(-1)
+      .embeds.map((e) => e.toJSON().description)
+      .join("\n"),
+    /`https:\/\/relay\.example\.com`/,
+  );
 
   // The editor opens pre-filled.
   const ed = await run("setup", "edit", { post: "welcome" }, admin);
@@ -534,7 +642,12 @@ test("posts: edit form is pre-filled, saving updates the live post, oversize tex
 
   const submit = async (name, values) => {
     const m = fakeInteraction({ customId: `post:${name}` });
-    Object.assign(m, base, { isChatInputCommand: () => false, isMessageComponent: () => false, isModalSubmit: () => true, fields: { getTextInputValue: (k) => values[k] ?? "" } });
+    Object.assign(m, base, {
+      isChatInputCommand: () => false,
+      isMessageComponent: () => false,
+      isModalSubmit: () => true,
+      fields: { getTextInputValue: (k) => values[k] ?? "" },
+    });
     await registry.handle(m);
     return m;
   };
@@ -567,7 +680,15 @@ test("posts: edit form is pre-filled, saving updates the live post, oversize tex
 test("settings: /setup channels persists and survives a restart; bot.env fills gaps without overriding", async () => {
   const { registry, cfg, store } = setup();
   const i = fakeInteraction({ options: { __sub: "channels", announcements: { id: "c-new" }, clear: "admin" }, roles: ["admin-role"] });
-  Object.assign(i, { commandName: "setup", guildId: "g1", isChatInputCommand: () => true, isAutocomplete: () => false, isMessageComponent: () => false, isModalSubmit: () => false, isRepliable: () => true });
+  Object.assign(i, {
+    commandName: "setup",
+    guildId: "g1",
+    isChatInputCommand: () => true,
+    isAutocomplete: () => false,
+    isMessageComponent: () => false,
+    isModalSubmit: () => false,
+    isRepliable: () => true,
+  });
   await registry.handle(i);
   assert.equal(cfg.channels.notify, "c-new");
   assert.equal(cfg.channels.admin, undefined);
@@ -579,7 +700,7 @@ test("settings: /setup channels persists and survives a restart; bot.env fills g
   const { loadEnvFile } = await import("../dist/config.js");
   const fs = await import("node:fs");
   const dir = (await import("./helpers.mjs")).tmpDir();
-  fs.writeFileSync(`${dir}/bot.env`, "MB_TEST_A=from-file\nMB_TEST_B=from-file\nMB_TEST_C=\"quoted value\"\n");
+  fs.writeFileSync(`${dir}/bot.env`, 'MB_TEST_A=from-file\nMB_TEST_B=from-file\nMB_TEST_C="quoted value"\n');
   process.env.MB_TEST_A = "from-container";
   process.env.MB_TEST_B = "";
   loadEnvFile(dir);
@@ -592,7 +713,15 @@ test("settings: /setup channels persists and survives a restart; bot.env fills g
 test("stats board: placed once, edited only when a number changes", async () => {
   const { registry, client, store, modules, bus } = setup();
   const i = fakeInteraction({ options: { __sub: "stats", channel: { id: "c-stats" } }, roles: ["admin-role"] });
-  Object.assign(i, { commandName: "setup", guildId: "g1", isChatInputCommand: () => true, isAutocomplete: () => false, isMessageComponent: () => false, isModalSubmit: () => false, isRepliable: () => true });
+  Object.assign(i, {
+    commandName: "setup",
+    guildId: "g1",
+    isChatInputCommand: () => true,
+    isAutocomplete: () => false,
+    isMessageComponent: () => false,
+    isModalSubmit: () => false,
+    isRepliable: () => true,
+  });
   await registry.handle(i);
   const posted = client.sent.find((x) => x.channelId === "c-stats").payload.embeds[0].toJSON();
   assert.match(posted.title, /Library at a glance/);
@@ -618,14 +747,26 @@ test("stats board: placed once, edited only when a number changes", async () => 
 });
 
 test("aurral: /aurral creates the account and DMs the login once; taken names and links handled", async () => {
-  mock.state.aurralUsers = [{ id: 1, username: "admin", role: "admin" }, { id: 2, username: "taken", role: "user" }];
+  mock.state.aurralUsers = [
+    { id: 1, username: "admin", role: "admin" },
+    { id: 2, username: "taken", role: "user" },
+  ];
   const { registry, client, store } = setup();
   const run = async (path, options, extra = {}) => {
     const [cmd, ...rest] = path.split(" ");
     const sub = rest.at(-1);
     const group = rest.length > 1 ? rest[0] : undefined;
     const i = fakeInteraction({ options: { ...options, __sub: sub, __group: group }, ...extra });
-    Object.assign(i, { commandName: cmd, guildId: "g1", user: { id: extra.userId ?? "u1", username: extra.username ?? "Alex.B!" }, isChatInputCommand: () => true, isAutocomplete: () => false, isMessageComponent: () => false, isModalSubmit: () => false, isRepliable: () => true });
+    Object.assign(i, {
+      commandName: cmd,
+      guildId: "g1",
+      user: { id: extra.userId ?? "u1", username: extra.username ?? "Alex.B!" },
+      isChatInputCommand: () => true,
+      isAutocomplete: () => false,
+      isMessageComponent: () => false,
+      isModalSubmit: () => false,
+      isRepliable: () => true,
+    });
     await registry.handle(i);
     return i;
   };

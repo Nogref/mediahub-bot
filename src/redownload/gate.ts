@@ -23,11 +23,15 @@ export async function confirmedPlex(rstore: RedownloadStore, plexTv: PlexTvClien
       rstore.setVerified(userId, l.hasAccess);
     } catch (err) {
       log.warn(`plex check: couldn't re-check Plex access for ${userId}: ${(err as Error).message}`);
-      if (Date.now() - l.verifiedAt > REVERIFY_GRACE_MS) return { ok: false, reason: "I couldn't reach Plex to confirm your access. Try again in a few minutes." };
+      if (Date.now() - l.verifiedAt > REVERIFY_GRACE_MS)
+        return { ok: false, reason: "I couldn't reach Plex to confirm your access. Try again in a few minutes." };
     }
   }
   if (!l.hasAccess) {
-    return { ok: false, reason: `Your linked Plex account (**${l.plexUsername}**) isn't on this server's share list any more, so this is locked. Ask an admin if that's wrong.` };
+    return {
+      ok: false,
+      reason: `Your linked Plex account (**${l.plexUsername}**) isn't on this server's share list any more, so this is locked. Ask an admin if that's wrong.`,
+    };
   }
   return { ok: true, username: l.plexUsername };
 }

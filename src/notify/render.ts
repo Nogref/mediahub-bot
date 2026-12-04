@@ -141,11 +141,7 @@ export function renderSummary(items: RenderItem[]): EmbedBuilder {
     description = `${cut.slice(0, cut.lastIndexOf("\n"))}\n…and ${Math.max(1, totalLines - shownLines + 1)} more`;
   }
 
-  const embed = new EmbedBuilder()
-    .setColor(Colors.plex)
-    .setTitle(`🆕 ${items.length} new additions`)
-    .setDescription(description)
-    .setTimestamp(new Date());
+  const embed = new EmbedBuilder().setColor(Colors.plex).setTitle(`🆕 ${items.length} new additions`).setDescription(description).setTimestamp(new Date());
   const thumb = items.find((it) => it.event.imageUrl && /^https?:\/\//.test(it.event.imageUrl))?.event.imageUrl;
   if (thumb) embed.setThumbnail(thumb);
   return embed;

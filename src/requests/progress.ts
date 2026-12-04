@@ -9,8 +9,7 @@ import type { Services } from "../services/index.js";
 import { albumComplete } from "../services/lidarr.js";
 import { MediaStatus } from "../services/seerr.js";
 import type { RqState, RqTracker, SeasonProgress } from "./store.js";
-
-type Json = Record<string, any>;
+import { percentDone, type Json } from "../core/util.js";
 
 export interface Snapshot {
   state: Exclude<RqState, "stalled" | "expired">;
@@ -31,7 +30,6 @@ export interface ProgressDeps {
   sonarr?: ArrApi;
 }
 
-const pct = (size: number, left: number) => (size > 0 ? Math.max(0, Math.min(100, Math.round(((size - left) / size) * 100))) : undefined);
 const aired = (e: Json) => !!e.airDateUtc && Date.parse(e.airDateUtc) <= Date.now();
 
 /** Pending approval / declined in Seerr. */
@@ -50,7 +48,7 @@ function queueProgress(items: Json[]) {
   const left = items.reduce((a, q) => a + Number(q.sizeleft ?? 0), 0);
   const etas = items.map((q) => (q.estimatedCompletionTime ? Date.parse(q.estimatedCompletionTime) : NaN)).filter((n) => Number.isFinite(n));
   const status = items.some((q) => String(q.trackedDownloadStatus ?? "").toLowerCase() === "warning") ? "warning" : items[0]?.status;
-  return { progress: pct(size, left), eta: etas.length ? new Date(Math.max(...etas)).toISOString() : undefined, queueStatus: status };
+  return { progress: percentDone(size, left), eta: etas.length ? new Date(Math.max(...etas)).toISOString() : undefined, queueStatus: status };
 }
 
 async function movie(d: ProgressDeps, r: TrackedRequest): Promise<Snapshot> {
@@ -61,7 +59,10 @@ async function movie(d: ProgressDeps, r: TrackedRequest): Promise<Snapshot> {
     const queue = await d.radarr.call<Json[]>(`/queue/details`, { query: { movieId: m.id } });
     if (queue.length) return { state: "downloading", onPlex: 0, ...queueProgress(queue) };
     if (m.isAvailable === false) {
-      const when = [m.digitalRelease, m.physicalRelease].map((x) => (x ? Date.parse(x) : NaN)).filter((n) => n > Date.now()).sort((a, b) => a - b)[0];
+      const when = [m.digitalRelease, m.physicalRelease]
+        .map((x) => (x ? Date.parse(x) : NaN))
+        .filter((n) => n > Date.now())
+        .sort((a, b) => a - b)[0];
       return { state: "not_out", onPlex: 0, releaseAt: when };
     }
     return { state: "searching", onPlex: 0 };
@@ -86,7 +87,10 @@ async function series(d: ProgressDeps, r: TrackedRequest, requested?: number[]):
         const ids = new Set(inSeason.map((e) => e.id));
         const dl = queue.filter((q) => ids.has(q.episodeId));
         const upcoming = inSeason.filter((e) => !aired(e));
-        const starts = upcoming.map((e) => (e.airDateUtc ? Date.parse(e.airDateUtc) : NaN)).filter(Number.isFinite).sort((a, b) => a - b)[0];
+        const starts = upcoming
+          .map((e) => (e.airDateUtc ? Date.parse(e.airDateUtc) : NaN))
+          .filter(Number.isFinite)
+          .sort((a, b) => a - b)[0];
         return {
           season: n,
           aired: inSeason.filter(aired).length,
@@ -99,7 +103,17 @@ async function series(d: ProgressDeps, r: TrackedRequest, requested?: number[]):
       });
     const onPlex = seasons.reduce((a, x) => a + x.onPlex, 0);
     const out = seasons.filter((x) => x.aired > 0);
-    if (!out.length) return { state: "not_out", onPlex, seasons, requestedSeasons: requested, releaseAt: seasons.map((x) => x.startsAt).filter((x): x is number => !!x).sort((a, b) => a - b)[0] };
+    if (!out.length)
+      return {
+        state: "not_out",
+        onPlex,
+        seasons,
+        requestedSeasons: requested,
+        releaseAt: seasons
+          .map((x) => x.startsAt)
+          .filter((x): x is number => !!x)
+          .sort((a, b) => a - b)[0],
+      };
     if (out.every((x) => x.onPlex >= x.aired)) return { state: "done", onPlex, seasons, requestedSeasons: requested };
     const downloading = seasons.some((x) => x.downloading > 0);
     return { state: downloading ? "downloading" : "searching", onPlex, seasons, requestedSeasons: requested, ...(downloading ? queueProgress(queue) : {}) };
@@ -131,7 +145,7 @@ async function seerrCoarse(d: ProgressDeps, r: TrackedRequest, requested?: numbe
   if (dl.length) {
     const size = dl.reduce((a, x) => a + x.size, 0);
     const left = dl.reduce((a, x) => a + x.sizeLeft, 0);
-    return { state: "downloading", onPlex: 0, seasons, progress: pct(size, left), eta: dl[0].estimatedCompletionTime };
+    return { state: "downloading", onPlex: 0, seasons, progress: percentDone(size, left), eta: dl[0].estimatedCompletionTime };
   }
   return { state: "searching", onPlex: mi?.status === MediaStatus.PARTIALLY_AVAILABLE ? 1 : 0, seasons };
 }

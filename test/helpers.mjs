@@ -26,7 +26,19 @@ export function fakeConfig(overrides = {}) {
     redownload: { dailyLimit: 2, titleCooldownHours: 48, maxActive: 3, maxAttempts: 3, attemptTimeoutHours: 24 },
     plexTvUrl: "http://127.0.0.1:9/plextv",
     alerts: { emailLevel: "info", pushLevel: "warn", digestMinutes: 5 },
-    auto: { queueDoctor: true, badFiles: true, missingSearch: true, healthWatch: true, stallHours: 6, maxTries: 3, aiFallback: true, languages: ["English"], missingHours: 6, missingPerRun: 25, diskMinGb: 50 },
+    auto: {
+      queueDoctor: true,
+      badFiles: true,
+      missingSearch: true,
+      healthWatch: true,
+      stallHours: 6,
+      maxTries: 3,
+      aiFallback: true,
+      languages: ["English"],
+      missingHours: 6,
+      missingPerRun: 25,
+      diskMinGb: 50,
+    },
     ...overrides,
   };
 }
@@ -194,19 +206,38 @@ export function fakeInteraction({ options = {}, customId, userId = "u1", roles =
       getSubcommandGroup: () => options.__group ?? null,
       getFocused: () => options.__focused ?? "",
     },
-    async deferReply() { i.deferred = true; log.push({ type: "defer" }); },
-    async deferUpdate() { i.deferred = true; log.push({ type: "deferUpdate" }); },
-    async reply(p) { i.replied = true; log.push({ type: "reply", p }); },
-    async editReply(p) { log.push({ type: "edit", p: typeof p === "string" ? { content: p } : p }); },
-    async update(p) { log.push({ type: "update", p }); },
+    async deferReply() {
+      i.deferred = true;
+      log.push({ type: "defer" });
+    },
+    async deferUpdate() {
+      i.deferred = true;
+      log.push({ type: "deferUpdate" });
+    },
+    async reply(p) {
+      i.replied = true;
+      log.push({ type: "reply", p });
+    },
+    async editReply(p) {
+      log.push({ type: "edit", p: typeof p === "string" ? { content: p } : p });
+    },
+    async update(p) {
+      log.push({ type: "update", p });
+    },
     async showModal(m) {
       const json = m.toJSON();
       checkModal(json);
       log.push({ type: "modal", m: json });
     },
-    async followUp(p) { log.push({ type: "followUp", p: typeof p === "string" ? { content: p } : p }); },
-    async respond(c) { log.push({ type: "autocomplete", c }); },
-    last() { return log.filter((l) => l.type === "edit" || l.type === "reply" || l.type === "update").at(-1)?.p; },
+    async followUp(p) {
+      log.push({ type: "followUp", p: typeof p === "string" ? { content: p } : p });
+    },
+    async respond(c) {
+      log.push({ type: "autocomplete", c });
+    },
+    last() {
+      return log.filter((l) => l.type === "edit" || l.type === "reply" || l.type === "update").at(-1)?.p;
+    },
   };
   return i;
 }

@@ -103,7 +103,9 @@ export class MissingStore {
   save(j: MissingJob): void {
     j.updatedAt = Date.now();
     const { id, ...rest } = j;
-    this.store.sql.prepare("UPDATE missing_jobs SET state = ?, data = ?, finished_at = ? WHERE id = ?").run(j.state, JSON.stringify(rest), j.finishedAt ?? null, id);
+    this.store.sql
+      .prepare("UPDATE missing_jobs SET state = ?, data = ?, finished_at = ? WHERE id = ?")
+      .run(j.state, JSON.stringify(rest), j.finishedAt ?? null, id);
   }
 
   job(id: number): MissingJob | undefined {
@@ -112,9 +114,12 @@ export class MissingStore {
 
   active(): MissingJob[] {
     const marks = MISSING_ACTIVE.map(() => "?").join(", ");
-    return (this.store.sql.prepare(`SELECT id, data FROM missing_jobs WHERE state IN (${marks}) ORDER BY id`).all(...MISSING_ACTIVE) as Array<{ id: number; data: string }>).map(
-      (r) => this.row(r)!,
-    );
+    return (
+      this.store.sql.prepare(`SELECT id, data FROM missing_jobs WHERE state IN (${marks}) ORDER BY id`).all(...MISSING_ACTIVE) as Array<{
+        id: number;
+        data: string;
+      }>
+    ).map((r) => this.row(r)!);
   }
 
   recent(limit = 10, userId?: string): MissingJob[] {
@@ -127,7 +132,9 @@ export class MissingStore {
   /** The last job for this title that ended without finding everything (for the retry cooldown). */
   lastUnsuccessful(key: string, since: number): MissingJob | undefined {
     const r = this.store.sql
-      .prepare("SELECT id, data FROM missing_jobs WHERE target_key = ? AND state IN ('not_found', 'failed') AND finished_at > ? ORDER BY finished_at DESC LIMIT 1")
+      .prepare(
+        "SELECT id, data FROM missing_jobs WHERE target_key = ? AND state IN ('not_found', 'failed') AND finished_at > ? ORDER BY finished_at DESC LIMIT 1",
+      )
       .get(key, since) as { id: number; data: string } | undefined;
     return this.row(r);
   }

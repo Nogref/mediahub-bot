@@ -10,11 +10,11 @@
  * the app says the *only* thing stopping the import is the existing file.
  * Even then it goes to the app's recycling bin, which must be configured.
  */
-import type { Client, SendableChannels } from "discord.js";
+import type { Client } from "discord.js";
 import { TtlCache } from "../core/ttlCache.js";
 import type { AlertEvent } from "../notify/events.js";
 import type { Config } from "../config.js";
-import { dm } from "../core/discord.js";
+import { dm, sendableChannel } from "../core/discord.js";
 import { ApiError } from "../core/http.js";
 import { log } from "../core/logger.js";
 import type { Notifier } from "../notify/notifier.js";
@@ -26,6 +26,7 @@ import { isHarmlessMessage, isNotUpgradeMessage, pickCandidates, readyToSwap } f
 import type { Job, JobState, RedownloadStore } from "./store.js";
 import type { QueueItem } from "./types.js";
 import { mention, pingable, isWebUser } from "../core/people.js";
+import { repeat } from "../core/util.js";
 
 const MINUTE = 60_000;
 const SUPPRESS_ANNOUNCE_MS = 12 * 60 * MINUTE;
@@ -45,7 +46,7 @@ export interface EngineDeps {
 }
 
 export class RedownloadEngine {
-  private timer?: NodeJS.Timeout;
+  private stopTimer?: () => void;
   private busy = new Set<number>();
   /** Release titles / download ids whose app alerts the redownload log already covers. */
   private muted = new TtlCache<string, true>(6 * 60 * MINUTE, 5000);
@@ -71,13 +72,15 @@ export class RedownloadEngine {
     return (id.length > 0 && this.muted.has(id)) || has(normRelease(ev.message)) || has(normRelease(ev.title));
   }
 
+  /** Checks everything that's due every `intervalMs` (a slow pass delays the next one, never overlaps it). Safe to call twice. */
   start(intervalMs = MINUTE) {
-    this.timer = setInterval(() => void this.tickAll(), intervalMs);
+    this.stopTimer ??= repeat("redownload: checking", intervalMs, () => this.tickAll());
     setTimeout(() => void this.tickAll(), 5000).unref();
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    this.stopTimer?.();
+    this.stopTimer = undefined;
   }
 
   async tickAll(): Promise<void> {
@@ -303,7 +306,9 @@ export class RedownloadEngine {
       const preview = await a.importPreview(t, job.downloadId!);
       const covered = new Set(
         preview
-          .filter((p) => p.coveredIds.length && p.rejections.some(isNotUpgradeMessage) && p.rejections.every((r) => isNotUpgradeMessage(r) || isHarmlessMessage(r)))
+          .filter(
+            (p) => p.coveredIds.length && p.rejections.some(isNotUpgradeMessage) && p.rejections.every((r) => isNotUpgradeMessage(r) || isHarmlessMessage(r)),
+          )
           .flatMap((p) => p.coveredIds),
       );
       deleteIds = job.oldFiles
@@ -383,13 +388,23 @@ export class RedownloadEngine {
           log.warn(`redownload #${job.id}: couldn't blocklist "${g.title}": ${(err as Error).message}`);
         }
       }
-      if (!job.oldGrabs.some((x) => x.blocklist !== false)) job.events.push({ at: Date.now(), text: "ℹ️ The old copy had no download history, so there was nothing to blocklist" });
+      if (!job.oldGrabs.some((x) => x.blocklist !== false))
+        job.events.push({ at: Date.now(), text: "ℹ️ The old copy had no download history, so there was nothing to blocklist" });
       else if (blocked) job.events.push({ at: Date.now(), text: `🚫 Blocklisted the old release${blocked === 1 ? "" : "s"}` });
     }
     job.finishedAt = Date.now();
     if (outcome) job.outcome = outcome;
     if (by) job.endedBy = by;
-    await this.event(job, { done: by ? "✅ Resolved" : "✅ Replaced", failed: "❌ Gave up", cancelled: `🛑 Cancelled${by ? ` by ${mention(by)}` : ""}`, denied: `🚫 Denied${by ? ` by ${mention(by)}` : ""}` }[state], state);
+    await this.event(
+      job,
+      {
+        done: by ? "✅ Resolved" : "✅ Replaced",
+        failed: "❌ Gave up",
+        cancelled: `🛑 Cancelled${by ? ` by ${mention(by)}` : ""}`,
+        denied: `🚫 Denied${by ? ` by ${mention(by)}` : ""}`,
+      }[state],
+      state,
+    );
     await this.notifyRequester(job);
   }
 
@@ -411,7 +426,9 @@ export class RedownloadEngine {
     }
     if (job.state === "downloading") {
       const a = this.adapter(job);
-      const item = (await a.queue(job.target)).find((q) => (job.downloadId ? q.downloadId === job.downloadId : normRelease(q.title) === normRelease(job.current?.title)));
+      const item = (await a.queue(job.target)).find((q) =>
+        job.downloadId ? q.downloadId === job.downloadId : normRelease(q.title) === normRelease(job.current?.title),
+      );
       if (item) await a.removeFromQueue(item.id, false);
     }
     await this.finish(job, "cancelled", "Stopped before anything was changed. The original is untouched.", by);
@@ -449,7 +466,8 @@ export class RedownloadEngine {
 
   private async event(job: Job, text: string, state?: JobState) {
     const last = job.events.at(-1);
-    if (last?.text === text) last.at = Date.now(); // same thing again: just refresh its time
+    if (last?.text === text)
+      last.at = Date.now(); // same thing again: just refresh its time
     else job.events.push({ at: Date.now(), text });
     if (job.events.length > 60) job.events.splice(1, job.events.length - 60);
     this.save(job, state);
@@ -482,9 +500,9 @@ export class RedownloadEngine {
       }
       const id = this.logChannelId();
       if (!id) return;
-      const ch = await this.d.client.channels.fetch(id).catch(() => null);
-      if (!ch?.isSendable()) return;
-      const msg = await (ch as SendableChannels).send(payload);
+      const ch = await sendableChannel(this.d.client, id);
+      if (!ch) return;
+      const msg = await ch.send(payload);
       job.logChannelId = msg.channelId;
       job.logMessageId = msg.id;
       this.d.rstore.saveJob(job);
@@ -496,11 +514,14 @@ export class RedownloadEngine {
   private async alertAdmins(job: Job) {
     const id = this.logChannelId();
     if (!id) return;
-    const ch = await this.d.client.channels.fetch(id).catch(() => null);
+    const ch = await sendableChannel(this.d.client, id);
     const role = this.d.cfg.adminRoleId;
-    if (ch?.isSendable()) {
-      await (ch as SendableChannels)
-        .send({ content: `${role ? `<@&${role}> ` : ""}🆘 Redownload #${job.id} (**${job.target.label}**) needs a hand: ${job.outcome}`, allowedMentions: { roles: role ? [role] : [] } })
+    if (ch) {
+      await ch
+        .send({
+          content: `${role ? `<@&${role}> ` : ""}🆘 Redownload #${job.id} (**${job.target.label}**) needs a hand: ${job.outcome}`,
+          allowedMentions: { roles: role ? [role] : [] },
+        })
         .catch(() => undefined);
     }
   }
@@ -525,13 +546,13 @@ export class RedownloadEngine {
     const fallback = this.d.fallbackChannel?.();
     // Website people see it on their card; there's no one to @ on Discord.
     if (!sent && fallback && !isWebUser(job.discordUserId)) {
-      const ch = await this.d.client.channels.fetch(fallback).catch(() => null);
-      if (ch?.isSendable()) {
+      const ch = await sendableChannel(this.d.client, fallback);
+      if (ch) {
         const text =
           job.state === "done"
             ? `${mention(job.discordUserId)} ${line.replace(/^✅ /, "✅ ")}`
             : `${mention(job.discordUserId)} your redownload of ${label} couldn't be finished. Your original is untouched. \`/redownload status\` has the details.`;
-        await (ch as SendableChannels).send({ content: text, allowedMentions: { users: pingable(job.discordUserId) } }).catch(() => undefined);
+        await ch.send({ content: text, allowedMentions: { users: pingable(job.discordUserId) } }).catch(() => undefined);
       }
     }
   }

@@ -156,9 +156,7 @@ export class RedownloadStore {
   }
   saveJob(j: Job) {
     j.updatedAt = Date.now();
-    this.db
-      .prepare("UPDATE redownload_jobs SET state = ?, data = ?, finished_at = ? WHERE id = ?")
-      .run(j.state, JSON.stringify(j), j.finishedAt ?? null, j.id);
+    this.db.prepare("UPDATE redownload_jobs SET state = ?, data = ?, finished_at = ? WHERE id = ?").run(j.state, JSON.stringify(j), j.finishedAt ?? null, j.id);
   }
   job(id: number): Job | undefined {
     const r = this.db.prepare("SELECT * FROM redownload_jobs WHERE id = ?").get(id) as Row | undefined;
@@ -169,9 +167,9 @@ export class RedownloadStore {
     return (this.db.prepare(q).all(...ACTIVE_STATES) as Row[]).map((r) => this.toJob(r));
   }
   jobsForUserSince(discordUserId: string, since: number): Job[] {
-    return (this.db.prepare("SELECT * FROM redownload_jobs WHERE discord_user_id = ? AND created_at >= ? ORDER BY id DESC").all(discordUserId, since) as Row[]).map((r) =>
-      this.toJob(r),
-    );
+    return (
+      this.db.prepare("SELECT * FROM redownload_jobs WHERE discord_user_id = ? AND created_at >= ? ORDER BY id DESC").all(discordUserId, since) as Row[]
+    ).map((r) => this.toJob(r));
   }
   /** Finished, successful replacements that overlap this target (same title/season/episode) since `since`. */
   recentlyReplaced(targetKey: string, since: number): Job | undefined {

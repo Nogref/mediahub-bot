@@ -19,6 +19,7 @@ import { TtlCache } from "../core/ttlCache.js";
 import type { AurralClient } from "../services/aurral.js";
 import { albumComplete, albumCover, type LidarrAlbum, type LidarrClient } from "../services/lidarr.js";
 import { askHelperRow } from "../ai/pointer.js";
+import { sleep } from "../core/util.js";
 
 const MAX_RESULTS = 5;
 type Source = "lidarr" | "aurral";
@@ -45,8 +46,6 @@ interface Outcome {
   lidarrAlbumId?: number;
   aurralAlbumId?: string;
 }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function caaCover(mbid: string) {
   return `https://coverartarchive.org/release-group/${mbid}/front-250`;
@@ -278,7 +277,10 @@ export const musicRequests: ModuleFactory = ({ services, store, cfg, bus }) => {
     const heading = `${c.title} by ${c.artistName}`;
 
     if (outcome.state === "available") {
-      embed.setColor(Colors.ok).setTitle(truncate(`✅ Already in the library: ${heading}`, 256)).setDescription("It's ready to stream.");
+      embed
+        .setColor(Colors.ok)
+        .setTitle(truncate(`✅ Already in the library: ${heading}`, 256))
+        .setDescription("It's ready to stream.");
     } else {
       const id = store.addRequest({
         discordUserId: i.user.id,

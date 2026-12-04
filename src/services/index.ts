@@ -48,7 +48,3 @@ export function healthTargets(services: Services): Array<{ key: string; client: 
     return client ? [{ key, client }] : [];
   });
 }
-
-export function anyConfigured(services: Services): boolean {
-  return healthTargets(services).length > 0;
-}

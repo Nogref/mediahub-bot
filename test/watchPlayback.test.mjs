@@ -5,7 +5,19 @@ import { pickToWatch, wantedGenres, describeQuery, runtime } from "../dist/ai/wa
 import { fromTautulli, fromPlex, diagnose, streamsFor, playbackTools } from "../dist/ai/playback.js";
 
 let rk = 1;
-const item = (title, kind, genres, extra = {}) => ({ kind, ratingKey: String(rk++), title, year: 2000 + rk, library: "Movies", genres, names: [title.toLowerCase()], rating: 7, duration: 100 * 60_000, contentRating: "PG-13", ...extra });
+const item = (title, kind, genres, extra = {}) => ({
+  kind,
+  ratingKey: String(rk++),
+  title,
+  year: 2000 + rk,
+  library: "Movies",
+  genres,
+  names: [title.toLowerCase()],
+  rating: 7,
+  duration: 100 * 60_000,
+  contentRating: "PG-13",
+  ...extra,
+});
 const LIB = [
   item("Superbad", "movie", ["Comedy"], { contentRating: "R", rating: 7.6 }),
   item("Paddington 2", "movie", ["Comedy", "Family", "Adventure"], { contentRating: "PG", rating: 8.4, duration: 103 * 60_000 }),
@@ -37,24 +49,83 @@ test("watch: moods become genres; picks fit them, the kids filter, time limits a
 });
 
 const T = (o) => ({
-  user: "alice", friendly_name: "Alice", email: "alice@example.com", media_type: "movie", title: "Dune", year: 2021, product: "Plex for LG", player: "Living Room", state: "playing",
-  progress_percent: 40, location: "wan", relayed: 0, bandwidth: 8000, transcode_decision: "direct play", video_decision: "direct play", audio_decision: "direct play",
-  video_full_resolution: "4k", stream_video_full_resolution: "4k", video_codec: "hevc", stream_video_codec: "hevc", bitrate: 40000, stream_bitrate: 40000, quality_profile: "Original", ...o,
+  user: "alice",
+  friendly_name: "Alice",
+  email: "alice@example.com",
+  media_type: "movie",
+  title: "Dune",
+  year: 2021,
+  product: "Plex for LG",
+  player: "Living Room",
+  state: "playing",
+  progress_percent: 40,
+  location: "wan",
+  relayed: 0,
+  bandwidth: 8000,
+  transcode_decision: "direct play",
+  video_decision: "direct play",
+  audio_decision: "direct play",
+  video_full_resolution: "4k",
+  stream_video_full_resolution: "4k",
+  video_codec: "hevc",
+  stream_video_codec: "hevc",
+  bitrate: 40000,
+  stream_bitrate: 40000,
+  quality_profile: "Original",
+  ...o,
 });
-const act = (...sessions) => ({ stream_count: sessions.length, stream_count_transcode: sessions.filter((s) => s.transcode_decision === "transcode").length, total_bandwidth: 20000, sessions });
+const act = (...sessions) => ({
+  stream_count: sessions.length,
+  stream_count_transcode: sessions.filter((s) => s.transcode_decision === "transcode").length,
+  total_bandwidth: 20000,
+  sessions,
+});
 
 test("playback: why it's converting or buffering, in plain words", () => {
   const server = { streams: 1, transcodes: 1 };
-  const lowered = diagnose(fromTautulli(act(T({ transcode_decision: "transcode", video_decision: "transcode", stream_video_full_resolution: "1080", stream_video_codec: "h264", quality_profile: "8 Mbps 1080p", stream_bitrate: 8000, transcode_speed: 2.4 }))).streams[0], server);
+  const lowered = diagnose(
+    fromTautulli(
+      act(
+        T({
+          transcode_decision: "transcode",
+          video_decision: "transcode",
+          stream_video_full_resolution: "1080",
+          stream_video_codec: "h264",
+          quality_profile: "8 Mbps 1080p",
+          stream_bitrate: 8000,
+          transcode_speed: 2.4,
+        }),
+      ),
+    ).streams[0],
+    server,
+  );
   assert.match(lowered.summary.join("\n"), /converting the video: 4K HEVC \(H\.265\) → 1080p H\.264/);
   assert.match(lowered.summary.join("\n"), /keeps up \(2\.4× real time\)/);
   assert.match(lowered.why.join(" "), /set to stream at 8 Mbps 1080p, lower than the file \(4K, 40 Mbps\)/);
   assert.match(lowered.tryThis.join(" "), /remote quality to Original/);
 
-  const codec = diagnose(fromTautulli(act(T({ transcode_decision: "transcode", video_decision: "transcode", stream_video_full_resolution: "4k", stream_video_codec: "h264" }))).streams[0], server);
+  const codec = diagnose(
+    fromTautulli(act(T({ transcode_decision: "transcode", video_decision: "transcode", stream_video_full_resolution: "4k", stream_video_codec: "h264" })))
+      .streams[0],
+    server,
+  );
   assert.match(codec.why.join(" "), /Plex for LG can't play HEVC \(H\.265\) video/);
 
-  const burn = diagnose(fromTautulli(act(T({ transcode_decision: "transcode", video_decision: "transcode", stream_video_codec: "hevc", subtitles: 1, subtitle_codec: "pgs", stream_subtitle_decision: "burn" }))).streams[0], server);
+  const burn = diagnose(
+    fromTautulli(
+      act(
+        T({
+          transcode_decision: "transcode",
+          video_decision: "transcode",
+          stream_video_codec: "hevc",
+          subtitles: 1,
+          subtitle_codec: "pgs",
+          stream_subtitle_decision: "burn",
+        }),
+      ),
+    ).streams[0],
+    server,
+  );
   assert.match(burn.why.join(" "), /subtitles \(picture-based PGS\) are being drawn into the picture/);
   assert.match(burn.tryThis.join(" "), /plain text \(SRT\)/);
 
@@ -62,7 +133,12 @@ test("playback: why it's converting or buffering, in plain words", () => {
   assert.match(relay.why.join(" "), /Plex Relay/);
   assert.match(relay.admin.join(" "), /Remote Access/);
 
-  const slow = diagnose(fromTautulli(act(T({ transcode_decision: "transcode", video_decision: "transcode", stream_video_codec: "h264", transcode_speed: 0.7, transcode_hw_encoding: 0 }))).streams[0], { streams: 3, transcodes: 3 });
+  const slow = diagnose(
+    fromTautulli(
+      act(T({ transcode_decision: "transcode", video_decision: "transcode", stream_video_codec: "h264", transcode_speed: 0.7, transcode_hw_encoding: 0 })),
+    ).streams[0],
+    { streams: 3, transcodes: 3 },
+  );
   assert.match(slow.summary.join("\n"), /can't keep up \(0\.7× real time\)/);
   assert.match(slow.why.join(" "), /3 streams are being converted at once/);
   assert.match(slow.admin.join(" "), /hardware-accelerated/);
@@ -76,12 +152,38 @@ test("playback: why it's converting or buffering, in plain words", () => {
 
 test("playback: finding their stream (Plex account, email, name, or the title), and Plex's own sessions", () => {
   const { streams } = fromTautulli(act(T({}), T({ user: "bob", friendly_name: "Bob", email: "bob@x", title: "Heat", year: 1995 })));
-  assert.deepEqual(streamsFor(streams, { plexUsername: "Alice" }).map((s) => s.what), ["Dune (2021)"]);
-  assert.deepEqual(streamsFor(streams, { email: "bob@x" }).map((s) => s.what), ["Heat (1995)"]);
-  assert.deepEqual(streamsFor(streams, { name: "Bob" }).map((s) => s.what), ["Heat (1995)"]);
-  assert.deepEqual(streamsFor(streams, {}, "heat").map((s) => s.what), ["Heat (1995)"]);
+  assert.deepEqual(
+    streamsFor(streams, { plexUsername: "Alice" }).map((s) => s.what),
+    ["Dune (2021)"],
+  );
+  assert.deepEqual(
+    streamsFor(streams, { email: "bob@x" }).map((s) => s.what),
+    ["Heat (1995)"],
+  );
+  assert.deepEqual(
+    streamsFor(streams, { name: "Bob" }).map((s) => s.what),
+    ["Heat (1995)"],
+  );
+  assert.deepEqual(
+    streamsFor(streams, {}, "heat").map((s) => s.what),
+    ["Heat (1995)"],
+  );
   assert.deepEqual(streamsFor(streams, {}), [], "nobody named: nothing (never someone else's)");
-  const plex = fromPlex([{ type: "episode", grandparentTitle: "Severance", parentIndex: 2, index: 3, title: "Who Is Alive?", User: { title: "carol" }, Player: { product: "Plex Web", title: "Chrome", state: "buffering", local: false }, duration: 100, viewOffset: 25, Media: [{ videoResolution: "1080", videoCodec: "h264", bitrate: 6000 }], TranscodeSession: { videoDecision: "transcode", audioDecision: "copy", sourceVideoCodec: "hevc", videoCodec: "h264", speed: 0.9, height: 720 } }]);
+  const plex = fromPlex([
+    {
+      type: "episode",
+      grandparentTitle: "Severance",
+      parentIndex: 2,
+      index: 3,
+      title: "Who Is Alive?",
+      User: { title: "carol" },
+      Player: { product: "Plex Web", title: "Chrome", state: "buffering", local: false },
+      duration: 100,
+      viewOffset: 25,
+      Media: [{ videoResolution: "1080", videoCodec: "h264", bitrate: 6000 }],
+      TranscodeSession: { videoDecision: "transcode", audioDecision: "copy", sourceVideoCodec: "hevc", videoCodec: "h264", speed: 0.9, height: 720 },
+    },
+  ]);
   assert.equal(plex.streams[0].what, "Severance S02E03 · Who Is Alive?");
   assert.equal(plex.streams[0].state, "buffering");
   assert.equal(plex.streams[0].progress, 25);

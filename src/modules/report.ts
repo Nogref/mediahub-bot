@@ -4,13 +4,14 @@
  * resolved the reporter gets a DM (via Seerr's webhook, or a periodic check).
  */
 import { MessageFlags, type AutocompleteInteraction, type ChatInputCommandInteraction } from "discord.js";
-import { dm, truncate, yearOf } from "../core/discord.js";
+import { dm, truncate, yearOf, sendableChannel } from "../core/discord.js";
 import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
 import { dmFallbackChannel } from "../notify/announce.js";
 import { IssueType, MediaStatus, type SeerrMediaType, type SeerrSearchResult } from "../services/seerr.js";
 import { askHelperRow } from "../ai/pointer.js";
 import { mention, pingable, isWebUser } from "../core/people.js";
+import { repeat } from "../core/util.js";
 
 const PROBLEMS = [
   { name: "Video (picture, quality, wrong file)", value: "video" },
@@ -31,7 +32,7 @@ const label = (r: { title?: string; name?: string; releaseDate?: string; firstAi
 export const report: ModuleFactory = ({ services, store, cfg, client, notifier }) => {
   const seerr = services.seerr;
   if (!seerr) return null;
-  let timer: NodeJS.Timeout | undefined;
+  let stopSweep: (() => void) | undefined;
 
   async function tellReporter(issueId: number) {
     const r = store.closeReport(issueId);
@@ -40,10 +41,13 @@ export const report: ModuleFactory = ({ services, store, cfg, client, notifier }
     const fallback = dmFallbackChannel(store, cfg.channels.notify);
     if (!sent && fallback && !isWebUser(r.discordUserId)) {
       // DMs closed: fall back to a mention in the announcements channel (only while announcements are on).
-      const ch = await client.channels.fetch(fallback).catch(() => null);
-      if (ch?.isSendable()) {
+      const ch = await sendableChannel(client, fallback);
+      if (ch) {
         await ch
-          .send({ content: `✅ ${mention(r.discordUserId)} the problem you reported with **${r.title}** has been fixed.`, allowedMentions: { users: pingable(r.discordUserId) } })
+          .send({
+            content: `✅ ${mention(r.discordUserId)} the problem you reported with **${r.title}** has been fixed.`,
+            allowedMentions: { users: pingable(r.discordUserId) },
+          })
           .catch(() => undefined);
       }
     }
@@ -61,7 +65,10 @@ export const report: ModuleFactory = ({ services, store, cfg, client, notifier }
         .requestsForUser(i.user.id)
         .done.filter((r) => r.kind !== "album" && r.tmdbId)
         .slice(0, 10)
-        .map((r) => ({ name: truncate(`${r.title}${r.year ? ` (${r.year})` : ""} · ${r.kind === "movie" ? "Movie" : "Series"}`, 100), value: `${r.kind}:${r.tmdbId}` }));
+        .map((r) => ({
+          name: truncate(`${r.title}${r.year ? ` (${r.year})` : ""} · ${r.kind === "movie" ? "Movie" : "Series"}`, 100),
+          value: `${r.kind}:${r.tmdbId}`,
+        }));
       await i.respond(recent);
       return;
     }
@@ -164,7 +171,9 @@ export const report: ModuleFactory = ({ services, store, cfg, client, notifier }
                 .setRequired(true)
                 .addChoices(...PROBLEMS.map((p) => ({ name: p.name, value: p.value }))),
             )
-            .addStringOption((o) => o.setName("details").setDescription("Describe it, e.g. 'audio is in French from 20:00'").setRequired(true).setMaxLength(500))
+            .addStringOption((o) =>
+              o.setName("details").setDescription("Describe it, e.g. 'audio is in French from 20:00'").setRequired(true).setMaxLength(500),
+            )
             .addIntegerOption((o) => o.setName("season").setDescription("Series only: season number").setMinValue(0).setMaxValue(200))
             .addIntegerOption((o) => o.setName("episode").setDescription("Series only: episode number").setMinValue(1).setMaxValue(2000)),
         execute,
@@ -173,10 +182,10 @@ export const report: ModuleFactory = ({ services, store, cfg, client, notifier }
     ],
     startCore: () => {
       const every = Math.max(10, cfg.notify.reconcileMinutes || 10) * 60_000;
-      timer = setInterval(() => void sweep(), every);
+      stopSweep = repeat("report: checking Seerr issues", every, sweep);
     },
     stop: () => {
-      if (timer) clearInterval(timer);
+      stopSweep?.();
     },
   };
 };

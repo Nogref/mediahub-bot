@@ -25,12 +25,13 @@ import type { CommandSpec, Registry } from "../core/registry.js";
 import type { Store } from "../core/db.js";
 import type { AiHelper, Conversation } from "./helper.js";
 import { VirtualAutocomplete, VirtualCommand, VirtualComponent, describeShown, type Poster, type Shown, type VirtualDeps } from "./virtual.js";
-import { textOf, toolFailure, type ExtraTool, type ToolOutput } from "./arrTools.js";
+import { textOf, toolFailure, type ExtraTool, type ToolOutput } from "./tools.js";
 import type { WebLinks } from "./webLinks.js";
 import { hasControl, type StoredCard, type WebCards } from "./webCards.js";
 import { CARD_APP_MIME, CARD_CSP, CARD_URI, cardAppHtml } from "./cardApp.js";
 import { websiteMember } from "./webMember.js";
 import { isWebUser, WEB_PREFIX } from "../core/people.js";
+import { sleep } from "../core/util.js";
 
 /** Discord-only commands (their pings and Plex link, Discord channel setup), not offered to people who only use the website. */
 const DISCORD_ONLY = /^(pings|plex|setup)( |$)/;
@@ -41,7 +42,6 @@ export const CARDS_META = "mediahub/cards";
 const BLOCKED = /^(ask|suggest|setup)( |$)/;
 const KEY_KV = "ai.botToolsKey";
 const SETTLE_MS = 800;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface ToolDef {
   name: string;
@@ -187,7 +187,13 @@ export class BotTools {
     const link = links?.get(owuiUserId);
     const base = { id: `web:${chatId || owuiUserId}`, where: "web" as const, owuiId: owuiUserId, inChat: Boolean(chatId) };
     if (link) return { ...base, ownerId: link.discordId, ownerName: link.owuiName };
-    if (links && info.role !== undefined) links.remember(owuiUserId, { name: info.name || "Website user", ...(info.email ? { email: info.email } : {}), role: info.role, groups: info.groups ?? [] });
+    if (links && info.role !== undefined)
+      links.remember(owuiUserId, {
+        name: info.name || "Website user",
+        ...(info.email ? { email: info.email } : {}),
+        role: info.role,
+        groups: info.groups ?? [],
+      });
     const p = links?.person(owuiUserId);
     if (p && links?.allows(p.role, p.groups)) return { ...base, ownerId: `${WEB_PREFIX}${owuiUserId}`, ownerName: p.name };
     return { ...base, ownerId: "", ownerName: p?.name ?? `website user ${owuiUserId.slice(0, 8)}` };
@@ -233,7 +239,8 @@ export class BotTools {
       },
       {
         name: "suggest_values",
-        description: "The exact choices a command offers for an option as you type (like matching titles in the library), e.g. command \"redownload start\", option \"title\", text \"dune\".",
+        description:
+          'The exact choices a command offers for an option as you type (like matching titles in the library), e.g. command "redownload start", option "title", text "dune".',
         inputSchema: {
           type: "object",
           properties: {
@@ -289,7 +296,12 @@ export class BotTools {
         const c = cards.create({ conv: conv.id, owner: conv.owuiId ?? "", discordId: conv.ownerId }, out.card as never);
         if (out.live) cards.setLive(c.id, { tool: name, args, poll: out.live.poll });
         return {
-          content: [{ type: "text", text: `${text}\n(They see this as a card in the chat, with posters and buttons, so answer in a sentence or two instead of listing it all again.)` }],
+          content: [
+            {
+              type: "text",
+              text: `${text}\n(They see this as a card in the chat, with posters and buttons, so answer in a sentence or two instead of listing it all again.)`,
+            },
+          ],
           _meta: { [CARDS_META]: { cards: [cards.read(cards.get(c.id)!)] } },
         };
       } catch (err) {
@@ -312,7 +324,18 @@ export class BotTools {
         const run = await this.press(conv, member, target, id, choice);
         if (run.error) return fail(run.error);
         const text = describeShown(run.shown);
-        return { content: [{ type: "text", text: web ? `Pressed. The card in the chat updates by itself (don't repeat it). It now shows:\n${text}` : text ? `Shown to them in Discord:\n${text}` : "Pressed." }] };
+        return {
+          content: [
+            {
+              type: "text",
+              text: web
+                ? `Pressed. The card in the chat updates by itself (don't repeat it). It now shows:\n${text}`
+                : text
+                  ? `Shown to them in Discord:\n${text}`
+                  : "Pressed.",
+            },
+          ],
+        };
       }
       const run = this.session(conv, member);
       if (!run) return fail("The bot isn't ready to show anything right now.");
@@ -328,7 +351,8 @@ export class BotTools {
       }
       const spec = registry?.specs.find((s) => toolName(s.key) === name);
       if (!spec || BLOCKED.test(spec.key)) return fail(`There's no bot command called ${name}.`);
-      if (isWebUser(conv.ownerId) && DISCORD_ONLY.test(spec.key)) return fail(`/${spec.key} is about Discord (their account there, or the Discord server), and they only use the website.`);
+      if (isWebUser(conv.ownerId) && DISCORD_ONLY.test(spec.key))
+        return fail(`/${spec.key} is about Discord (their account there, or the Discord server), and they only use the website.`);
       if (!this.allowed(member, spec)) return fail(`They can't use /${spec.key} (it's for ${spec.gate === "admin" ? "admins" : "inviters"}).`);
       const users = new Map<string, User>();
       for (const o of spec.options as unknown as Array<{ name: string; type: number }>) {
@@ -348,7 +372,10 @@ export class BotTools {
       if (!web) return { content: [{ type: "text", text: text ? `Shown to them in Discord:\n${text}` : `/${spec.key} finished without showing anything.` }] };
       // The card app draws these in the chat (see cardApp.ts), from the IDs in _meta.
       const ids = shown.map((x) => x.handle.id).filter((x) => x.startsWith("c_"));
-      const cards = ids.map((x) => this.d.cards?.get(x)).filter((x): x is StoredCard => Boolean(x)).map((c) => this.d.cards!.read(c));
+      const cards = ids
+        .map((x) => this.d.cards?.get(x))
+        .filter((x): x is StoredCard => Boolean(x))
+        .map((c) => this.d.cards!.read(c));
       return {
         content: [
           {
@@ -411,7 +438,11 @@ export class BotTools {
     const vi = new VirtualComponent(await run.deps(), id, target, choice);
     await registry.handle(vi as never);
     await sleep(SETTLE_MS);
-    if (vi.neededForm) return { shown: [], error: "That button opens a form, which only works in Discord. They can press it there (/requests and the other commands show the same things)." };
+    if (vi.neededForm)
+      return {
+        shown: [],
+        error: "That button opens a form, which only works in Discord. They can press it there (/requests and the other commands show the same things).",
+      };
     return { shown: run.shown() };
   }
 
@@ -487,7 +518,15 @@ export class BotTools {
       };
       const info =
         req.headers["x-openwebui-user-role"] !== undefined
-          ? { name: header("x-openwebui-user-name"), email: header("x-openwebui-user-email") || undefined, role: header("x-openwebui-user-role"), groups: header("x-openwebui-user-groups").split(",").map((g) => g.trim()).filter(Boolean) }
+          ? {
+              name: header("x-openwebui-user-name"),
+              email: header("x-openwebui-user-email") || undefined,
+              role: header("x-openwebui-user-role"),
+              groups: header("x-openwebui-user-groups")
+                .split(",")
+                .map((g) => g.trim())
+                .filter(Boolean),
+            }
           : {};
       const conv: Caller | undefined = (chatId ? this.d.helper.byChatId(chatId) : undefined) ?? (owuiUser ? this.webCaller(owuiUser, chatId, info) : undefined);
       if (!conv) log.debug(`ai: bot tools called without a chat or user${chatId ? ` (chat ${chatId})` : ""}`);
@@ -508,7 +547,7 @@ export class BotTools {
       intro,
       '- "Do we have X?" / "is X on Plex?": find_title and library_search check Plex\'s own library and mark what\'s there with ✅ on Plex. Never say something isn\'t on Plex until library_search with a shorter or differently spelled title (no "The", no year, no subtitle) also finds nothing. If there\'s a close match (another year, a sequel, the US version), name it instead of saying no.',
       "- Anything about one title: find_title gives its ref (movie/438631, show/1399); title_status with the ref shows Plex (season by season for shows), requests, downloads and a Diagnosis with Next steps. Follow the Next steps, then run title_status again to check before you answer.",
-      "- Buffering or bad quality while watching: playback_check while it's playing. \"What should I watch?\": what_to_watch. A whole series of films: request_collection. Subtitle trouble: subtitles. Updates by email or phone push: notify.",
+      '- Buffering or bad quality while watching: playback_check while it\'s playing. "What should I watch?": what_to_watch. A whole series of films: request_collection. Subtitle trouble: subtitles. Updates by email or phone push: notify.',
       "- Ask for new titles with request_movie or request_series (they show the request card); never add titles to Radarr or Sonarr another way. Already requested by someone else? Requesting it again gives them their own live tracker (🔔 Notify me) instead of asking twice.",
     ];
     if (conv) {
@@ -520,8 +559,12 @@ export class BotTools {
             : `- You're talking with ${member.displayName} on the website. Their account is linked to their Discord account, so commands run as them${this.isAdmin(member) ? " (they're an admin)" : ""}.`,
           "- What a command shows appears in the chat as a card with working buttons, and a request's card turns into its live tracker. Don't repeat what a card says: add a short line at most. Press a button for them with press_button only if they already said which one; otherwise let them tap it.",
         );
-        if (this.isAdmin(member)) lines.push("- As an admin: admin_auto_status shows the automations (stuck downloads, bad files, missing episodes, health), admin_auto_run runs one now, and admin_auto_approvals has bad files waiting for their OK to replace.");
-      } else lines.push("- This website account can only look things up for now. To request or fix things, the server's admin has to let it in (they'll know how).");
+        if (this.isAdmin(member))
+          lines.push(
+            "- As an admin: admin_auto_status shows the automations (stuck downloads, bad files, missing episodes, health), admin_auto_run runs one now, and admin_auto_approvals has bad files waiting for their OK to replace.",
+          );
+      } else
+        lines.push("- This website account can only look things up for now. To request or fix things, the server's admin has to let it in (they'll know how).");
     }
     return lines.join("\n");
   }
@@ -548,7 +591,12 @@ export class BotTools {
     try {
       const out = await hit.out;
       if (typeof out === "string" || !out.card) return card;
-      cards.edit(card.id, { content: out.card.content ?? "", embeds: out.card.embeds, components: out.card.components, ...(out.card.files ? { files: out.card.files } : {}) });
+      cards.edit(card.id, {
+        content: out.card.content ?? "",
+        embeds: out.card.embeds,
+        components: out.card.components,
+        ...(out.card.files ? { files: out.card.files } : {}),
+      });
       // A title that finished downloading stops being live.
       cards.setLive(card.id, out.live ? { ...live, poll: out.live.poll } : undefined);
       return cards.get(card.id) ?? card;
@@ -606,7 +654,8 @@ export class BotTools {
     if (!target || !hasControl(target.components, button)) return done("That button isn't on the card any more.");
     if (choice !== null) {
       const menu = target.components.flatMap((r) => (r.components ?? []) as Array<Record<string, unknown>>).find((x) => x.custom_id === button);
-      if (!((menu?.options as Array<{ value: string }> | undefined) ?? []).some((o) => String(o.value) === choice)) return done("That isn't one of the menu's choices.");
+      if (!((menu?.options as Array<{ value: string }> | undefined) ?? []).some((o) => String(o.value) === choice))
+        return done("That isn't one of the menu's choices.");
     }
     if (this.pressing.has(card.id)) return done("Still working on your last tap…");
     this.pressing.add(card.id);
@@ -643,7 +692,9 @@ export class BotTools {
       case "tools/call":
         return ok(await this.call(conv, String(params.name ?? ""), (params.arguments as Record<string, unknown>) ?? {}));
       case "resources/list":
-        return ok({ resources: this.d.cards ? [{ uri: CARD_URI, name: "card", title: "The bot's cards", mimeType: CARD_APP_MIME, _meta: { ui: { csp: CARD_CSP } } }] : [] });
+        return ok({
+          resources: this.d.cards ? [{ uri: CARD_URI, name: "card", title: "The bot's cards", mimeType: CARD_APP_MIME, _meta: { ui: { csp: CARD_CSP } } }] : [],
+        });
       case "resources/templates/list":
         return ok({ resourceTemplates: [] });
       case "resources/read":

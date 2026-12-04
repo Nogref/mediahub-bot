@@ -43,6 +43,7 @@ import { confirmedPlex as checkPlex } from "../redownload/gate.js";
 import { ADMIN } from "./parents.js";
 import { askHelperRow } from "../ai/pointer.js";
 import { mention, onWebsite } from "../core/people.js";
+import { logChannelOf } from "../config.js";
 
 const BIN_CACHE_MS = 5 * 60_000;
 
@@ -79,7 +80,15 @@ export const redownload: ModuleFactory = (ctx) => {
 
   const rstore = new RedownloadStore(store);
   const tracker = new Tracker(client, rstore);
-  const engine = new RedownloadEngine({ adapters, rstore, notifier, client, cfg, tracker, fallbackChannel: () => dmFallbackChannel(store, cfg.channels.notify) });
+  const engine = new RedownloadEngine({
+    adapters,
+    rstore,
+    notifier,
+    client,
+    cfg,
+    tracker,
+    fallbackChannel: () => dmFallbackChannel(store, cfg.channels.notify),
+  });
   const library = new Library(adapters);
   const plexTv = plexTvFor(ctx);
   const sessions = new TtlCache<string, Session>(10 * 60_000);
@@ -168,7 +177,10 @@ export const redownload: ModuleFactory = (ctx) => {
     await i.editReply(`🔎 Looking for a fresh copy of **${truncate(target.label, 80)}**… this can take up to a minute.`);
     const [oldFiles, releases] = await Promise.all([a.currentFiles(target), a.search(target)]);
     const oldGrabs = await a.currentGrabs(target, oldFiles);
-    if (!oldFiles.length) return void (await i.editReply(`**${target.label}** isn't on Plex right now, so there's nothing to replace. If it's missing, request it again with \`/request\`.`));
+    if (!oldFiles.length)
+      return void (await i.editReply(
+        `**${target.label}** isn't on Plex right now, so there's nothing to replace. If it's missing, request it again with \`/request\`.`,
+      ));
 
     const opts = {
       kind: target.kind,
@@ -182,7 +194,10 @@ export const redownload: ModuleFactory = (ctx) => {
         const why = disqualify(r, opts) ?? "";
         reasons.set(why, (reasons.get(why) ?? 0) + 1);
       }
-      const top = [...reasons.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([why, n]) => `${n}× ${truncate(why, 80)}`);
+      const top = [...reasons.entries()]
+        .sort((x, y) => y[1] - x[1])
+        .slice(0, 3)
+        .map(([why, n]) => `${n}× ${truncate(why, 80)}`);
       log.info(`redownload: no usable release for ${target.label} (${releases.length} found: ${top.join("; ")})`);
       return void (await i.editReply(
         `😕 I couldn't find another copy of **${target.label}** that's safe to use right now. ` +
@@ -224,9 +239,14 @@ export const redownload: ModuleFactory = (ctx) => {
       .setFooter({ text: cost });
     if (s.target.posterUrl) e.setThumbnail(s.target.posterUrl);
     const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`rdc:go:${sid}`).setLabel(settings.approvals && !s.admin ? "Ask an admin" : "Replace it").setEmoji("🔁").setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`rdc:go:${sid}`)
+        .setLabel(settings.approvals && !s.admin ? "Ask an admin" : "Replace it")
+        .setEmoji("🔁")
+        .setStyle(ButtonStyle.Success),
     );
-    if (s.candidates.length > 1) row.addComponents(new ButtonBuilder().setCustomId(`rdc:pick:${sid}`).setLabel("Choose a different copy").setStyle(ButtonStyle.Secondary));
+    if (s.candidates.length > 1)
+      row.addComponents(new ButtonBuilder().setCustomId(`rdc:pick:${sid}`).setLabel("Choose a different copy").setStyle(ButtonStyle.Secondary));
     row.addComponents(new ButtonBuilder().setCustomId(`rdc:x:${sid}`).setLabel("Never mind").setStyle(ButtonStyle.Secondary));
     return { content: "", embeds: [e], components: [row] };
   }
@@ -249,7 +269,9 @@ export const redownload: ModuleFactory = (ctx) => {
       embeds: [],
       components: [
         new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu),
-        new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`rdc:back:${sid}`).setLabel("Back").setStyle(ButtonStyle.Secondary)),
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder().setCustomId(`rdc:back:${sid}`).setLabel("Back").setStyle(ButtonStyle.Secondary),
+        ),
       ],
     };
   }
@@ -297,7 +319,9 @@ export const redownload: ModuleFactory = (ctx) => {
       bypassLimits: s.admin,
       events: [{ at: Date.now(), text: `🙋 Requested by ${mention(s.userId)}${s.chosen === 0 ? "" : " (picked the release)"}` }],
     });
-    log.info(`redownload #${job.id}: ${s.userId} (${s.plexUsername ?? "no plex"}) → ${s.target.label} [${s.problem}]${s.details ? ` ${truncate(s.details, 120)}` : ""}`);
+    log.info(
+      `redownload #${job.id}: ${s.userId} (${s.plexUsername ?? "no plex"}) → ${s.target.label} [${s.problem}]${s.details ? ` ${truncate(s.details, 120)}` : ""}`,
+    );
 
     // Acknowledge first (Discord wants an answer within 3 seconds), then send the tracker.
     await i.deferUpdate();
@@ -345,7 +369,6 @@ export const redownload: ModuleFactory = (ctx) => {
     await tracker.show(i, rstore.job(job.id)!);
   }
 
-
   // ---- log buttons (admins) -------------------------------------------------------------
   async function onLog(i: MessageComponentInteraction) {
     const [, action, arg] = i.customId.split(":");
@@ -374,7 +397,11 @@ export const redownload: ModuleFactory = (ctx) => {
     let msg: string;
     if (action === "approve") {
       if (job.state === "awaiting_approval") {
-        await dm(client, job.discordUserId, `👍 Your redownload of **${job.target.label}** was approved and is on its way. Your current copy keeps working until the new one is ready.`);
+        await dm(
+          client,
+          job.discordUserId,
+          `👍 Your redownload of **${job.target.label}** was approved and is on its way. Your current copy keeps working until the new one is ready.`,
+        );
       }
       msg = await engine.approve(job.id, i.user.id);
     } else if (action === "deny") {
@@ -389,7 +416,8 @@ export const redownload: ModuleFactory = (ctx) => {
 
   // ---- member: status / cancel ---------------------------------------------------------
   function jobLine(j: Job, withUser = false): string {
-    const link = j.logChannelId && j.logMessageId && withUser ? ` · [log](https://discord.com/channels/${cfg.guildId}/${j.logChannelId}/${j.logMessageId})` : "";
+    const link =
+      j.logChannelId && j.logMessageId && withUser ? ` · [log](https://discord.com/channels/${cfg.guildId}/${j.logChannelId}/${j.logMessageId})` : "";
     return `${STATE_ICON[j.state] ?? "•"} **#${j.id}** ${truncate(j.target.label, 60)}${withUser ? ` · ${mention(j.discordUserId)}` : ""} · ${ts(j.finishedAt ?? j.updatedAt)}${link}`;
   }
 
@@ -414,7 +442,11 @@ export const redownload: ModuleFactory = (ctx) => {
     const e = new EmbedBuilder().setColor(Colors.info).setTitle("🔁 Your redownloads").setDescription(lines.join("\n"));
     const past = mine.filter((j) => !ACTIVE_STATES.includes(j.state)).slice(0, 6);
     if (past.length) e.addFields({ name: "Recent", value: truncate(past.map((j) => jobLine(j)).join("\n"), 1024) });
-    if (!mine.length) e.addFields({ name: "How it works", value: "If something on Plex is broken (glitchy video, bad audio, wrong file), run `/redownload start` and I'll swap in a fresh copy." });
+    if (!mine.length)
+      e.addFields({
+        name: "How it works",
+        value: "If something on Plex is broken (glitchy video, bad audio, wrong file), run `/redownload start` and I'll swap in a fresh copy.",
+      });
     // The live cards first (the same ones as in their DMs), then the summary.
     const cards = active.slice(0, 3).map((j) => trackerEmbed(j));
     const buttons = active.slice(0, 3).flatMap((j) => trackerPayload(j).components);
@@ -454,7 +486,7 @@ export const redownload: ModuleFactory = (ctx) => {
       }),
     );
     const active = rstore.activeJobs();
-    const logCh = cfg.channels.redownloadLog ?? cfg.channels.admin;
+    const logCh = logChannelOf(cfg);
     const banned = Object.entries(s.banned);
     const e = new EmbedBuilder()
       .setColor(s.paused ? Colors.warn : Colors.info)
@@ -476,9 +508,19 @@ export const redownload: ModuleFactory = (ctx) => {
     if (active.length) e.addFields({ name: `Active (${active.length})`, value: truncate(active.map((j) => jobLine(j, true)).join("\n"), 1024) });
     const searches = new MissingStore(store).active();
     if (searches.length) {
-      e.addFields({ name: `/missing searches running (${searches.length})`, value: truncate(searches.map((j) => `🔎 **#${j.id}** ${truncate(j.target.label, 60)} · ${mention(j.discordUserId)} · ${j.state.replace("_", " ")}`).join("\n"), 1024) });
+      e.addFields({
+        name: `/missing searches running (${searches.length})`,
+        value: truncate(
+          searches.map((j) => `🔎 **#${j.id}** ${truncate(j.target.label, 60)} · ${mention(j.discordUserId)} · ${j.state.replace("_", " ")}`).join("\n"),
+          1024,
+        ),
+      });
     }
-    if (banned.length) e.addFields({ name: `Banned (${banned.length})`, value: truncate(banned.map(([id, b]) => `${mention(id)}${b.reason ? `: ${b.reason}` : ""}`).join("\n"), 1024) });
+    if (banned.length)
+      e.addFields({
+        name: `Banned (${banned.length})`,
+        value: truncate(banned.map(([id, b]) => `${mention(id)}${b.reason ? `: ${b.reason}` : ""}`).join("\n"), 1024),
+      });
     await i.editReply({ embeds: [e], allowedMentions: { parse: [] } });
   }
 
@@ -490,7 +532,13 @@ export const redownload: ModuleFactory = (ctx) => {
         new EmbedBuilder()
           .setColor(Colors.info)
           .setTitle(u ? `🔁 Redownloads by ${u.username}` : "🔁 Recent redownloads")
-          .setDescription(truncate(jobs.map((j) => `${jobLine(j, true)}\n-# ${PROBLEMS[j.problem] ?? j.problem}${j.details ? `: ${truncate(j.details, 90)}` : ""}`).join("\n") || "None yet.", 4000)),
+          .setDescription(
+            truncate(
+              jobs.map((j) => `${jobLine(j, true)}\n-# ${PROBLEMS[j.problem] ?? j.problem}${j.details ? `: ${truncate(j.details, 90)}` : ""}`).join("\n") ||
+                "None yet.",
+              4000,
+            ),
+          ),
       ],
       flags: MessageFlags.Ephemeral,
       allowedMentions: { parse: [] },
@@ -518,11 +566,11 @@ export const redownload: ModuleFactory = (ctx) => {
                 .setRequired(true)
                 .addChoices(...Object.entries(PROBLEMS).map(([value, name]) => ({ name, value }))),
             )
-            .addStringOption((o) =>
-              o.setName("details").setDescription("Optional: anything else, e.g. 'picture freezes at 41:00'").setMaxLength(300),
-            )
+            .addStringOption((o) => o.setName("details").setDescription("Optional: anything else, e.g. 'picture freezes at 41:00'").setMaxLength(300))
             .addIntegerOption((o) => o.setName("season").setDescription("Series: season number (required for series)").setMinValue(0).setMaxValue(200))
-            .addIntegerOption((o) => o.setName("episode").setDescription("Series: episode number (leave empty to replace the whole season)").setMinValue(1).setMaxValue(2000)),
+            .addIntegerOption((o) =>
+              o.setName("episode").setDescription("Series: episode number (leave empty to replace the whole season)").setMinValue(1).setMaxValue(2000),
+            ),
         execute: start,
         autocomplete: titleAutocomplete,
       },
@@ -536,7 +584,10 @@ export const redownload: ModuleFactory = (ctx) => {
           const reason = i.options.getString("reason") ?? undefined;
           update((s) => (s.paused = { by: i.user.id, reason, at: Date.now() }));
           log.info(`redownload: paused by ${i.user.id}${reason ? ` (${reason})` : ""}`);
-          await i.reply({ content: "⏸️ Paused. Members can't start new redownloads; ones already running will finish. `/admin redownloads resume` to reopen.", flags: MessageFlags.Ephemeral });
+          await i.reply({
+            content: "⏸️ Paused. Members can't start new redownloads; ones already running will finish. `/admin redownloads resume` to reopen.",
+            flags: MessageFlags.Ephemeral,
+          });
         },
       },
       {
@@ -594,7 +645,9 @@ export const redownload: ModuleFactory = (ctx) => {
           update((s) => (s.approvals = on));
           log.info(`redownload: approvals ${on ? "on" : "off"} (${i.user.id})`);
           await i.reply({
-            content: on ? "⏳ Approve-first is **on**. New redownloads wait for an Approve click in the log channel (auto-denied after 24h)." : "▶️ Approve-first is **off**. Redownloads start straight away.",
+            content: on
+              ? "⏳ Approve-first is **on**. New redownloads wait for an Approve click in the log channel (auto-denied after 24h)."
+              : "▶️ Approve-first is **off**. Redownloads start straight away.",
             flags: MessageFlags.Ephemeral,
           });
         },
@@ -647,4 +700,3 @@ export const redownload: ModuleFactory = (ctx) => {
   };
   return mod;
 };
-

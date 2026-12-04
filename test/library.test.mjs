@@ -71,7 +71,12 @@ const LIB = () => {
       // An older Plex agent: IMDb only.
       { ...M("Heat", 1995, {}), Guid: [], guid: "com.plexapp.agents.imdb://tt0113277?lang=en" },
     ],
-    shows: [S("Severance", 2022, { tmdb: 95396, tvdb: 371980 }), S("The Office (US)", 2005, { tmdb: 2316 }), S("Shōgun", 2024, { tmdb: 126308 }), S("Mr. Robot", 2015, { tvdb: 289590 })],
+    shows: [
+      S("Severance", 2022, { tmdb: 95396, tvdb: 371980 }),
+      S("The Office (US)", 2005, { tmdb: 2316 }),
+      S("Shōgun", 2024, { tmdb: 126308 }),
+      S("Mr. Robot", 2015, { tvdb: 289590 }),
+    ],
     fourK: [{ ...dune2, ratingKey: "4k-1", Media: [{ videoResolution: "4k" }] }],
   });
 };
@@ -127,10 +132,17 @@ test("search: finds what people actually type", async () => {
   }
   assert.equal((await best("Dune (1984)")).item.year, 1984);
   // Not "Beetlejuice" for "bee movie", and nothing at all for titles we don't have.
-  assert.deepEqual((await lib.search("bee movie")).matches.map((m) => m.item.title).filter((t) => t === "Beetlejuice"), []);
+  assert.deepEqual(
+    (await lib.search("bee movie")).matches.map((m) => m.item.title).filter((t) => t === "Beetlejuice"),
+    [],
+  );
   assert.equal((await lib.search("breaking bad")).matches.length, 0);
   // Numbers must agree: another sequel is at most a loose match.
-  for (const q of ["dune part 3", "dune part three", "fast and furious 7"]) assert.ok((await lib.search(q)).matches.every((m) => m.score < 0.75), q);
+  for (const q of ["dune part 3", "dune part three", "fast and furious 7"])
+    assert.ok(
+      (await lib.search(q)).matches.every((m) => m.score < 0.75),
+      q,
+    );
   assert.equal((await lib.search("the dark knight")).matches.length, 0);
 });
 
@@ -147,7 +159,10 @@ test("one entry per title across libraries; IDs from every Plex agent", async ()
   assert.equal(await lib.find("movie", { tmdbId: 949 }, "Heat", 2010), undefined, "…but not a different year");
   assert.equal((await lib.find("show", { tvdbId: 289590 })).title, "Mr. Robot");
   assert.equal(await lib.find("movie", { tmdbId: 95396 }), undefined, "kinds don't mix");
-  assert.match(describeItem(dune2[0], () => "3 days ago"), /^Dune: Part Two \(2024\) · movie · ref movie\/693134 · ✅ on Plex \(Movies, 4K Movies, 4K, added 3 days ago\)$/);
+  assert.match(
+    describeItem(dune2[0], () => "3 days ago"),
+    /^Dune: Part Two \(2024\) · movie · ref movie\/693134 · ✅ on Plex \(Movies, 4K Movies, 4K, added 3 days ago\)$/,
+  );
 });
 
 test("before saying no, the index is re-read and Plex's own search is asked", async () => {

@@ -36,9 +36,7 @@ export function systemPrompt(o: { server: string; asker: Asker; where: Where; he
   const who = [
     `${a.name} (Discord ID ${a.id})${a.isAdmin ? ", one of the server admins" : ""}.`,
     a.plexUsername ? `Their Plex username is ${a.plexUsername}.` : "They haven't linked their Plex account with the bot.",
-    a.seerrUserId
-      ? `Their Seerr user ID is ${a.seerrUserId}. When you make a request for them and the tool lets you say who it's for, use that ID.`
-      : "",
+    a.seerrUserId ? `Their Seerr user ID is ${a.seerrUserId}. When you make a request for them and the tool lets you say who it's for, use that ID.` : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -66,11 +64,11 @@ export function systemPrompt(o: { server: string; asker: Asker; where: Where; he
           "- Questions about a movie or show (is it coming, why isn't it here yet, is it downloading, when does it come out): find_title gives each title a ref (like movie/438631 or show/1399); title_status with that ref shows everything and ends with a Diagnosis and Next steps naming the exact tool calls. Follow them (search_again, retry_download, the missing command…), then run title_status again to check it worked before you answer. downloads, upcoming and recent_activity give the big picture.",
           '- "Do we have X?", "is X on Plex?": find_title (or library_search) checks Plex\'s own library and marks what\'s there with ✅ on Plex. Never say we don\'t have something until library_search with a shorter or differently spelled title (no "The", no year, no subtitle) also finds nothing. If it finds a close match (another year, a sequel, the US version), name it instead of saying no. For seasons and episodes, title_status lists what Plex has season by season.',
           "- Already requested by someone else? Requesting it again (the same request command, then its button) doesn't ask twice: it gives them their own live tracker, so they hear when it's ready.",
-          "- Buffering, stuttering, blurry or low quality while watching: playback_check while it's playing, then tell them its \"Try this\" steps in plain words.",
-          "- \"What should I watch?\": what_to_watch with their mood, genre, time limit, movie or show, or a title they liked.",
-          "- A whole series of films (\"all the Harry Potter movies\"): request_collection.",
+          '- Buffering, stuttering, blurry or low quality while watching: playback_check while it\'s playing, then tell them its "Try this" steps in plain words.',
+          '- "What should I watch?": what_to_watch with their mood, genre, time limit, movie or show, or a title they liked.',
+          '- A whole series of films ("all the Harry Potter movies"): request_collection.',
           "- Subtitles missing, in the wrong language, bad or out of sync: subtitles (title, problem; for shows the season and episode too).",
-          "- Want updates by email or on their phone (instead of, or as well as, Discord DMs)? notify (send_to email / push / all; push_topic \"new\" makes them a private ntfy topic).",
+          '- Want updates by email or on their phone (instead of, or as well as, Discord DMs)? notify (send_to email / push / all; push_topic "new" makes them a private ntfy topic).',
           "- For admins only: the automations fix stuck downloads, flag bad files, search for missing episodes and watch the apps' health. admin_auto_status shows them; admin_auto_run runs one now; bad files waiting for an OK to replace are in admin_auto_approvals.",
           "- Tell them what you found and did in a sentence or two; don't paste tool output.",
         ]
@@ -129,7 +127,9 @@ export function fixPrompt(server: string, extra?: string, botTools = false): str
 
 export function fixRequestText(r: StuckRequest): string {
   const what = r.kind === "movie" ? "movie" : r.kind === "tv" ? "show" : "album";
-  const ids = [r.tmdbId && `TMDB ${r.tmdbId}`, r.tvdbId && `TVDB ${r.tvdbId}`, r.seerrRequestId && `Seerr request #${r.seerrRequestId}`].filter(Boolean).join(", ");
+  const ids = [r.tmdbId && `TMDB ${r.tmdbId}`, r.tvdbId && `TVDB ${r.tvdbId}`, r.seerrRequestId && `Seerr request #${r.seerrRequestId}`]
+    .filter(Boolean)
+    .join(", ");
   const status =
     r.state === "downloading"
       ? `Its download has been stuck at ${r.progress ?? 0}% for 24 hours${r.queueStatus ? ` (queue status: ${r.queueStatus})` : ""}.`
@@ -143,7 +143,10 @@ export function fixRequestText(r: StuckRequest): string {
 }
 
 /** The queue doctor found a download it has no rule for. */
-export function fixQueueText(q: { app: string; label: string; reason: string; release: string; kind: "movie" | "tv"; tmdbId?: number; tvdbId?: number }, botTools: boolean): string {
+export function fixQueueText(
+  q: { app: string; label: string; reason: string; release: string; kind: "movie" | "tv"; tmdbId?: number; tvdbId?: number },
+  botTools: boolean,
+): string {
   const ids = [q.tmdbId && `TMDB ${q.tmdbId}`, q.tvdbId && `TVDB ${q.tvdbId}`].filter(Boolean).join(", ");
   return [
     `A download in ${q.app}'s queue is stuck: **${q.label}**${ids ? ` (${ids})` : ""}, release "${q.release}". The problem: ${q.reason}.`,

@@ -4,6 +4,7 @@
  */
 import { normRelease } from "./arr.js";
 import type { Release, TargetKind } from "./types.js";
+import { sizeLabel } from "../core/util.js";
 
 /**
  * When a file already exists, the app rejects every same-or-lower release with
@@ -81,11 +82,8 @@ export function pickCandidates(releases: Release[], o: PickOptions): Release[] {
   return ok.filter((r) => (seen.has(normRelease(r.title)) ? false : (seen.add(normRelease(r.title)), true))).slice(0, o.limit ?? 10);
 }
 
-export function fmtSize(bytes: number): string {
-  if (!bytes) return "?";
-  const gb = bytes / 1024 ** 3;
-  return gb >= 1 ? `${gb.toFixed(gb >= 10 ? 0 : 1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
-}
+/** "8.4 GB" (see sizeLabel). */
+export const fmtSize = (bytes: number) => sizeLabel(bytes);
 
 export function releaseSummary(r: Release): string {
   const health = r.protocol === "torrent" ? (r.seeders !== undefined ? `${r.seeders} seeders` : "torrent") : "usenet";

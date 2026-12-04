@@ -8,6 +8,7 @@ import {
   type MessageCreateOptions,
   type InteractionReplyOptions,
   type RepliableInteraction,
+  type SendableChannels,
 } from "discord.js";
 import { friendlyError } from "./http.js";
 import { log } from "./logger.js";
@@ -70,6 +71,16 @@ export const DiscordCodes = {
   MissingPermissions: 50013,
 } as const;
 
+/**
+ * A channel the bot can post in, or undefined. Never throws, and doesn't try at
+ * all when the bot is running without Discord.
+ */
+export async function sendableChannel(client: Client, id: string | undefined | null): Promise<SendableChannels | undefined> {
+  if (!id || client.token === null) return undefined;
+  const ch = await client.channels.fetch(id).catch(() => null);
+  return ch?.isSendable() ? (ch as SendableChannels) : undefined;
+}
+
 /** Where personal updates can go besides Discord (the outbox: email and phone push). */
 export interface PersonalRelay {
   plan(userId: string): { discord: boolean; other: boolean };
@@ -101,7 +112,9 @@ export async function dm(client: Client, userId: string, payload: MessageCreateO
     }
   }
   if (r && (plan.other || !sent)) {
-    const other = await r.send(userId, payload, !sent).catch((err) => (log.warn(`notify: couldn't reach ${userId} outside Discord: ${(err as Error).message}`), false));
+    const other = await r
+      .send(userId, payload, !sent)
+      .catch((err) => (log.warn(`notify: couldn't reach ${userId} outside Discord: ${(err as Error).message}`), false));
     sent = other || sent;
   }
   return sent;

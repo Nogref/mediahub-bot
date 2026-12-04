@@ -23,9 +23,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Types, formatting, and the Unraid template matches .env.example
+        run: npm run lint
       - run: npm test
-      - name: Unraid template (unraid/my-mediahub-bot.xml) matches .env.example
-        run: node scripts/gen-unraid-template.mjs --check
 
   image:
     needs: test

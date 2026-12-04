@@ -41,7 +41,28 @@ export interface LibItem {
 }
 
 const NUMBER_WORDS: Record<string, string> = Object.fromEntries(
-  ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"].map((w, k) => [w, String(k + 1)]),
+  [
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+  ].map((w, k) => [w, String(k + 1)]),
 );
 const ROMAN: Record<string, string> = { ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9", x: "10" };
 const ARTICLES = new Set(["the", "a", "an"]);
@@ -206,7 +227,13 @@ export class LibraryIndex {
           const kind = s.type === "movie" ? "movie" : "show";
           for (const m of await this.plex.libraryAll(s.key, kind === "movie" ? 1 : 2)) {
             const item = toItem(m, kind, s.title);
-            const key = item.tmdbId ? `${kind}:tmdb:${item.tmdbId}` : item.tvdbId ? `${kind}:tvdb:${item.tvdbId}` : item.imdbId ? `${kind}:imdb:${item.imdbId}` : undefined;
+            const key = item.tmdbId
+              ? `${kind}:tmdb:${item.tmdbId}`
+              : item.tvdbId
+                ? `${kind}:tvdb:${item.tvdbId}`
+                : item.imdbId
+                  ? `${kind}:imdb:${item.imdbId}`
+                  : undefined;
             const same = key ? byId.get(key) : undefined;
             if (same) {
               // The same title in two libraries (e.g. Movies and 4K Movies): one entry.
@@ -262,10 +289,15 @@ export class LibraryIndex {
   async find(kind: "movie" | "show", ids: { tmdbId?: number; tvdbId?: number; imdbId?: string }, title?: string, year?: number): Promise<LibItem | undefined> {
     await this.ready();
     const hit = (list: LibItem[]) =>
-      list.find((i) => i.kind === kind && ((ids.tmdbId && i.tmdbId === ids.tmdbId) || (ids.tvdbId && i.tvdbId === ids.tvdbId) || (ids.imdbId && i.imdbId === ids.imdbId))) ??
+      list.find(
+        (i) =>
+          i.kind === kind && ((ids.tmdbId && i.tmdbId === ids.tmdbId) || (ids.tvdbId && i.tvdbId === ids.tvdbId) || (ids.imdbId && i.imdbId === ids.imdbId)),
+      ) ??
       // Items whose agent stored no IDs: an exact title (and year, when known) match.
       // Items Plex has no TMDB id for (older agents store only IMDb/TVDB): the same title and year.
-      (title ? list.find((i) => i.kind === kind && !i.tmdbId && i.names.includes(normalize(title)) && (!year || !i.year || Math.abs(i.year - year) <= 1)) : undefined);
+      (title
+        ? list.find((i) => i.kind === kind && !i.tmdbId && i.names.includes(normalize(title)) && (!year || !i.year || Math.abs(i.year - year) <= 1))
+        : undefined);
     let found = hit(this.items);
     if (!found && Date.now() - this.at >= this.recheckMs) {
       // Not found in a minute-old index: it may have just been added.
@@ -337,7 +369,10 @@ const RES: Record<string, string> = { "4k": "4K", "1080": "1080p", "720": "720p"
 /** One line about an item on Plex, e.g. "Dune (2021) · movie · ref movie/438631 · ✅ on Plex (Movies, 4K, added 3 days ago)". */
 export function describeItem(i: LibItem, ago: (t: number) => string): string {
   const ref = i.tmdbId ? `ref ${i.kind}/${i.tmdbId}` : "no TMDB id on Plex";
-  const what = i.kind === "movie" ? [i.resolution ? (RES[i.resolution] ?? i.resolution) : ""] : [i.seasons ? `${i.seasons} season${i.seasons === 1 ? "" : "s"}` : "", i.episodes ? `${i.episodes} episodes` : ""];
+  const what =
+    i.kind === "movie"
+      ? [i.resolution ? (RES[i.resolution] ?? i.resolution) : ""]
+      : [i.seasons ? `${i.seasons} season${i.seasons === 1 ? "" : "s"}` : "", i.episodes ? `${i.episodes} episodes` : ""];
   const extra = [i.library, ...what, i.addedAt ? `added ${ago(i.addedAt)}` : ""].filter(Boolean).join(", ");
   return `${i.title}${i.year ? ` (${i.year})` : ""} · ${i.kind} · ${ref} · ✅ on Plex (${extra})`;
 }

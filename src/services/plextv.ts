@@ -90,7 +90,10 @@ export class PlexTvClient {
     if (!machineId) throw new Error("Couldn't read the Plex server's identity");
     let users = this.shared.get("all");
     if (!users) {
-      const xml = await request<string>("Plex.tv", `${this.baseUrl}/api/users`, { headers: { ...this.headers(this.ownerToken), Accept: "application/xml" }, as: "text" });
+      const xml = await request<string>("Plex.tv", `${this.baseUrl}/api/users`, {
+        headers: { ...this.headers(this.ownerToken), Accept: "application/xml" },
+        as: "text",
+      });
       users = parseSharedUsers(xml);
       this.shared.set("all", users);
     }
@@ -106,7 +109,11 @@ export class PlexTvClient {
 const shared = new WeakMap<object, PlexTvClient>();
 
 /** One plex.tv client per running bot (shares the share-list cache between features). */
-export function plexTvFor(ctx: { cfg: { plexTvUrl: string; plex?: { token: string } }; services: { plex?: PlexClient }; store: Store }): PlexTvClient | undefined {
+export function plexTvFor(ctx: {
+  cfg: { plexTvUrl: string; plex?: { token: string } };
+  services: { plex?: PlexClient };
+  store: Store;
+}): PlexTvClient | undefined {
   if (!ctx.cfg.plex || !ctx.services.plex) return undefined;
   let c = shared.get(ctx.services);
   if (!c) {

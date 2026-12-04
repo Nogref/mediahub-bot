@@ -135,9 +135,16 @@ test("whole season missing: season pack first, then one by one; what can't be fo
   await waitFor(() => mock.state.commands.some((c) => c.name === "SeasonSearch"));
   let j = await settle(env, id);
   const names = mock.state.commands.map((c) => c.name);
-  assert.deepEqual(names.filter((n) => /Search$/.test(n)), ["SeasonSearch", "EpisodeSearch"], "no pack, so it tried the episodes");
+  assert.deepEqual(
+    names.filter((n) => /Search$/.test(n)),
+    ["SeasonSearch", "EpisodeSearch"],
+    "no pack, so it tried the episodes",
+  );
   assert.equal(j.state, "downloading");
-  assert.deepEqual(j.items.map((i) => i.state), ["downloading", "not_found"]);
+  assert.deepEqual(
+    j.items.map((i) => i.state),
+    ["downloading", "not_found"],
+  );
 
   mock.arrive(601);
   await env.engine.tick(id);
@@ -155,7 +162,10 @@ test("a season pack covers the whole season in one go", async () => {
   const { id } = await ask(env, { title: "s:5", season: 2 });
   await waitFor(() => mock.state.commands.some((c) => c.name === "SeasonSearch"));
   const j = await settle(env, id);
-  assert.deepEqual(j.items.map((i) => i.state), ["downloading", "downloading"]);
+  assert.deepEqual(
+    j.items.map((i) => i.state),
+    ["downloading", "downloading"],
+  );
   assert.ok(!mock.state.commands.some((c) => c.name === "EpisodeSearch"));
   mock.arrive(601);
   mock.arrive(602);
@@ -181,7 +191,10 @@ test("movies that never downloaded: listed, searched; not found → told, admins
   const again = await slash(env.registry, "missing", undefined, { title: "m:2" });
   assert.match(text(again.last()), /I looked for these .* and couldn't get them/);
   const admin = await slash(env.registry, "missing", undefined, { title: "m:2" }, ADMIN);
-  assert.ok(ids(admin.last()).some((c) => c.startsWith("msc:go:")), "admins can retry straight away");
+  assert.ok(
+    ids(admin.last()).some((c) => c.startsWith("msc:go:")),
+    "admins can retry straight away",
+  );
 
   const soon = await slash(env.registry, "missing", undefined, { title: "m:3" });
   assert.match(text(soon.last()), /isn't out to watch at home yet/);
@@ -195,12 +208,17 @@ test("nothing missing, a lock per season, and choosing specific episodes", async
   mock.state.findable.episodes[602] = "The.Show.S02E02.720p";
   // Choose just E02.
   const i = await slash(env.registry, "missing", undefined, { title: "s:5", season: 2 });
-  const sid = ids(i.last()).find((c) => c.startsWith("msc:pick:")).split(":")[2];
+  const sid = ids(i.last())
+    .find((c) => c.startsWith("msc:pick:"))
+    .split(":")[2];
   const picked = await click(env.registry, `msc:sel:${sid}`, {}, ["602"]);
   assert.match(text(picked.last()), /⬜ E01 · New Start.*☑️ E02 · Lost One/s);
   const go = await click(env.registry, `msc:go:${sid}`);
   const id = Number(text(go.last()).match(/Missing #(\d+)/)[1]);
-  assert.deepEqual(env.mstore.job(id).items.map((x) => x.id), [602]);
+  assert.deepEqual(
+    env.mstore.job(id).items.map((x) => x.id),
+    [602],
+  );
   await waitFor(() => mock.state.commands.some((c) => c.name === "EpisodeSearch"));
   assert.ok(!mock.state.commands.some((c) => c.name === "SeasonSearch"), "only part of the season: no season pack");
 
@@ -240,7 +258,18 @@ test("shared switches: pause and approve-first apply; cancel from the tracker st
 });
 
 // ---- other qualities when the profile has nothing -------------------------------------------------
-const rel = (title, res, { rejections = [`${res === 2160 ? "WEBDL-2160p" : res === 720 ? "WEBDL-720p" : "WEBDL-1080p"} is not wanted in profile`], seeders = 30, size = 2e9, fullSeason = false, episodes, movie } = {}) => ({
+const rel = (
+  title,
+  res,
+  {
+    rejections = [`${res === 2160 ? "WEBDL-2160p" : res === 720 ? "WEBDL-720p" : "WEBDL-1080p"} is not wanted in profile`],
+    seeders = 30,
+    size = 2e9,
+    fullSeason = false,
+    episodes,
+    movie,
+  } = {},
+) => ({
   guid: `g-${title}`,
   indexerId: 3,
   title,
@@ -285,7 +314,10 @@ test("nothing in the profile: grabs another quality, tags it off-profile, tells 
   assert.equal(tag.label, "off-profile");
   assert.deepEqual(mock.state.tagged.at(-1), { app: "sonarr", seriesIds: [5], tags: [tag.id], applyTags: "add" });
   const notice = env.client.sent.find((x) => x.channelId === "c-rdlog" && /🟠/.test(x.payload.content ?? ""));
-  assert.match(notice.payload.content, /nothing was out there in your quality profile.*E03 · Three: \*\*WEBDL-720p\*\*.*The\.Show\.S01E03\.720p\.WEB.*Tagged \*\*off-profile\*\* in Sonarr/s);
+  assert.match(
+    notice.payload.content,
+    /nothing was out there in your quality profile.*E03 · Three: \*\*WEBDL-720p\*\*.*The\.Show\.S01E03\.720p\.WEB.*Tagged \*\*off-profile\*\* in Sonarr/s,
+  );
   const card = text(env.client.messages.get(j.trackerMessageId).edits.at(-1));
   assert.match(card, /E03 · Three \(720p copy\)/);
   assert.doesNotMatch(card, /profile|WEBDL|tag/i, "members don't get the jargon");
@@ -303,7 +335,13 @@ test("whole season with nothing in the profile: one other-quality season pack co
   const { id } = await ask(env, { title: "s:5", season: 2 });
   await waitFor(() => mock.state.commands.some((c) => c.name === "SeasonSearch"));
   const j = await settle(env, id, 8);
-  assert.deepEqual(j.items.map((i) => [i.state, i.offProfile?.quality]), [["downloading", "WEBDL-2160p"], ["downloading", "WEBDL-2160p"]]);
+  assert.deepEqual(
+    j.items.map((i) => [i.state, i.offProfile?.quality]),
+    [
+      ["downloading", "WEBDL-2160p"],
+      ["downloading", "WEBDL-2160p"],
+    ],
+  );
   assert.equal(mock.calls.filter((c) => c.method === "POST" && c.path === "/sonarr/api/v3/release").length, 1, "one pack, not one grab per episode");
 });
 

@@ -19,11 +19,12 @@ import {
   type SendableChannels,
 } from "discord.js";
 import type { Request, Response } from "express";
-import { Colors, truncate, ts } from "../core/discord.js";
+import { Colors, truncate, ts, sendableChannel } from "../core/discord.js";
 import { log } from "../core/logger.js";
 import type { AppContext, BotModule, ModuleFactory, SubcommandDef } from "../core/module.js";
-import { alertAdmins, esc, getOutbox, type AlertLevel } from "../notify/outbox.js";
-import { arrApps, gb, video, type ArrApp } from "../auto/arr.js";
+import { escapeHtml as esc, sizeLabel as gb } from "../core/util.js";
+import { alertAdmins, getOutbox, type AlertLevel } from "../notify/outbox.js";
+import { arrApps, video, type ArrApp } from "../auto/arr.js";
 import { Approvals, type Approval } from "../auto/approvals.js";
 import { BadFileCheck, replaceFile, type BadFile } from "../auto/badFiles.js";
 import { HealthWatch } from "../auto/health.js";
@@ -31,6 +32,7 @@ import { MissingFiller } from "../auto/missingFiller.js";
 import { QueueDoctor } from "../auto/queueDoctor.js";
 import { AutoRunner, type AutoJob, type AutoKey, type Report } from "../auto/runner.js";
 import { ADMIN } from "./parents.js";
+import { logChannelOf } from "../config.js";
 
 const MIN = 60_000;
 const ICON: Record<AlertLevel, string> = { info: "ℹ️", ok: "✅", warn: "⚠️", error: "🚨", action: "✋" };
@@ -44,14 +46,10 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
   const approvals = new Approvals(store);
   const appFor = (key: string): ArrApp | undefined => apps.find((a) => a.key === key);
   const discordOn = () => Boolean(cfg.discordToken) && client.isReady();
-  const logChannel = () => cfg.channels.redownloadLog ?? cfg.channels.admin;
+  const logChannel = () => logChannelOf(cfg);
   const askChannel = () => cfg.channels.admin ?? cfg.channels.redownloadLog;
 
-  async function channel(id: string | undefined): Promise<SendableChannels | undefined> {
-    if (!id || !discordOn()) return undefined;
-    const ch = await client.channels.fetch(id).catch(() => null);
-    return ch?.isSendable() ? (ch as SendableChannels) : undefined;
-  }
+  const channel = (id: string | undefined): Promise<SendableChannels | undefined> => (discordOn() ? sendableChannel(client, id) : Promise.resolve(undefined));
 
   // ---- reports ------------------------------------------------------------------------------
 
@@ -60,7 +58,15 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
     const text = r.lines.join("\n");
     if (ch) {
       await ch
-        .send({ embeds: [new EmbedBuilder().setColor(COLOR[r.level]).setTitle(truncate(`${ICON[r.level]} ${job.name}: ${r.title}`, 256)).setDescription(truncate(text, 4000))], allowedMentions: { parse: [] } })
+        .send({
+          embeds: [
+            new EmbedBuilder()
+              .setColor(COLOR[r.level])
+              .setTitle(truncate(`${ICON[r.level]} ${job.name}: ${r.title}`, 256))
+              .setDescription(truncate(text, 4000)),
+          ],
+          allowedMentions: { parse: [] },
+        })
         .catch((err) => log.warn(`auto: couldn't post the ${job.name} report: ${(err as Error).message}`));
     }
     alertAdmins({ level: r.level, title: `${job.name}: ${r.title}`, text, source: job.name });
@@ -93,8 +99,15 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
 
   const buttons = (a: Approval, list = false) =>
     new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`auto:yes:${a.id}${list ? ":l" : ""}`).setLabel(list ? `Replace: ${truncate(a.file.label, 60)}` : "Replace it").setStyle(ButtonStyle.Danger).setEmoji("♻️"),
-      new ButtonBuilder().setCustomId(`auto:no:${a.id}${list ? ":l" : ""}`).setLabel(list ? "Keep" : "Keep it").setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`auto:yes:${a.id}${list ? ":l" : ""}`)
+        .setLabel(list ? `Replace: ${truncate(a.file.label, 60)}` : "Replace it")
+        .setStyle(ButtonStyle.Danger)
+        .setEmoji("♻️"),
+      new ButtonBuilder()
+        .setCustomId(`auto:no:${a.id}${list ? ":l" : ""}`)
+        .setLabel(list ? "Keep" : "Keep it")
+        .setStyle(ButtonStyle.Secondary),
     );
 
   const approvalPayload = (a: Approval) => ({ content: "", embeds: [approvalEmbed(a)], components: a.state === "pending" ? [buttons(a)] : [] });
@@ -159,7 +172,12 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
         log.warn(`auto: replacing ${a.file.label} failed: ${(err as Error).message}`);
       }
       approvals.save(a);
-      alertAdmins({ level: a.state === "done" ? "ok" : "warn", title: `${a.state === "done" ? "Replaced" : "Couldn't replace"}: ${a.file.label}`, text: `${a.result} (${by})`, source: "bad-file check" });
+      alertAdmins({
+        level: a.state === "done" ? "ok" : "warn",
+        title: `${a.state === "done" ? "Replaced" : "Couldn't replace"}: ${a.file.label}`,
+        text: `${a.result} (${by})`,
+        source: "bad-file check",
+      });
     } else {
       a.result = "Kept it.";
       approvals.save(a);
@@ -181,7 +199,10 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
     const who = i.user.displayName ?? i.user.username;
     const out = await decide(id!, act === "yes", who);
     if (list) {
-      const note = typeof out === "string" ? out : `${out.state === "declined" ? "👍 Kept" : out.state === "done" ? "♻️ Replaced" : "⚠️ Couldn't replace"} **${out.file.label}**${out.state === "failed" ? `: ${out.result}` : ""}.`;
+      const note =
+        typeof out === "string"
+          ? out
+          : `${out.state === "declined" ? "👍 Kept" : out.state === "done" ? "♻️ Replaced" : "⚠️ Couldn't replace"} **${out.file.label}**${out.state === "failed" ? `: ${out.result}` : ""}.`;
       return void (await i.editReply(listPayload(note)));
     }
     if (typeof out === "string") return void (await i.followUp({ content: out, flags: MessageFlags.Ephemeral }).catch(() => undefined));
@@ -236,22 +257,66 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
   const filler = new MissingFiller({ apps: vids, store, perRun: cfg.auto.missingPerRun });
   const health = new HealthWatch({ apps, plex: cfg.plex, store, diskMinGb: cfg.auto.diskMinGb });
   const jobs: AutoJob[] = [
-    { key: "queue", name: "Queue doctor", blurb: "fixes failed, stalled and blocked downloads anywhere in the queue", everyMs: 10 * MIN, defaultOn: cfg.auto.queueDoctor, missing: noVideo, firstMs: 2 * MIN, run: (manual) => doctor.run(manual) },
-    { key: "badfiles", name: "Bad-file check", blurb: "flags camera copies, cut-off files and wrong-language audio after import (asks before replacing)", everyMs: 30 * MIN, defaultOn: cfg.auto.badFiles, missing: noVideo, firstMs: 4 * MIN, run: () => badFiles.run() },
-    { key: "missing", name: "Missing search", blurb: `searches for aired episodes and released movies that never downloaded (backs off, ${cfg.auto.missingPerRun} per run)`, everyMs: cfg.auto.missingHours * 60 * MIN, defaultOn: cfg.auto.missingSearch, missing: noVideo, firstMs: 10 * MIN, run: (manual) => filler.run(manual) },
-    { key: "health", name: "Health watch", blurb: "watches the apps' own warnings, disk space and Plex remote access; re-tests indexers and download clients", everyMs: 5 * MIN, defaultOn: cfg.auto.healthWatch, missing: apps.length || cfg.plex ? undefined : "needs Radarr, Sonarr, Lidarr or Plex", firstMs: 90_000, run: () => health.run() },
+    {
+      key: "queue",
+      name: "Queue doctor",
+      blurb: "fixes failed, stalled and blocked downloads anywhere in the queue",
+      everyMs: 10 * MIN,
+      defaultOn: cfg.auto.queueDoctor,
+      missing: noVideo,
+      firstMs: 2 * MIN,
+      run: (manual) => doctor.run(manual),
+    },
+    {
+      key: "badfiles",
+      name: "Bad-file check",
+      blurb: "flags camera copies, cut-off files and wrong-language audio after import (asks before replacing)",
+      everyMs: 30 * MIN,
+      defaultOn: cfg.auto.badFiles,
+      missing: noVideo,
+      firstMs: 4 * MIN,
+      run: () => badFiles.run(),
+    },
+    {
+      key: "missing",
+      name: "Missing search",
+      blurb: `searches for aired episodes and released movies that never downloaded (backs off, ${cfg.auto.missingPerRun} per run)`,
+      everyMs: cfg.auto.missingHours * 60 * MIN,
+      defaultOn: cfg.auto.missingSearch,
+      missing: noVideo,
+      firstMs: 10 * MIN,
+      run: (manual) => filler.run(manual),
+    },
+    {
+      key: "health",
+      name: "Health watch",
+      blurb: "watches the apps' own warnings, disk space and Plex remote access; re-tests indexers and download clients",
+      everyMs: 5 * MIN,
+      defaultOn: cfg.auto.healthWatch,
+      missing: apps.length || cfg.plex ? undefined : "needs Radarr, Sonarr, Lidarr or Plex",
+      firstMs: 90_000,
+      run: () => health.run(),
+    },
   ];
   const runner = new AutoRunner(jobs, store, report);
 
   // ---- /admin auto --------------------------------------------------------------------------
 
   const which = (b: { addStringOption: (fn: (o: any) => any) => any }) =>
-    b.addStringOption((o) => o.setName("which").setDescription("Which automation").setRequired(true).addChoices(...jobs.map((j) => ({ name: j.name, value: j.key }))));
+    b.addStringOption((o) =>
+      o
+        .setName("which")
+        .setDescription("Which automation")
+        .setRequired(true)
+        .addChoices(...jobs.map((j) => ({ name: j.name, value: j.key }))),
+    );
 
   function statusEmbed() {
     const lines = runner.status().map((s) => {
       const state = s.missing ? `⚪ off (${s.missing})` : s.on ? "🟢 on" : "⚫ off";
-      const last = s.lastRun ? ` · last run ${discordOn() ? ts(s.lastRun) : new Date(s.lastRun).toISOString().slice(0, 16).replace("T", " ")}: ${s.error ? `⚠️ ${s.error}` : (s.summary ?? "")}` : "";
+      const last = s.lastRun
+        ? ` · last run ${discordOn() ? ts(s.lastRun) : new Date(s.lastRun).toISOString().slice(0, 16).replace("T", " ")}: ${s.error ? `⚠️ ${s.error}` : (s.summary ?? "")}`
+        : "";
       return `**${s.name}** ${state}\n-# ${s.blurb}${last}`;
     });
     const pending = approvals.pending().length;
@@ -278,24 +343,22 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
       description: "What each automation does, whether it's on, and its last run",
       execute: async (i) => void (await i.reply({ embeds: [statusEmbed()], flags: MessageFlags.Ephemeral })),
     },
-    ...(["on", "off"] as const).map(
-      (onOff): SubcommandDef => ({
-        ...ADMIN,
-        group: G,
-        name: onOff,
-        description: onOff === "on" ? "Switch an automation on" : "Switch an automation off",
-        build: (b) => which(b),
-        execute: async (i: ChatInputCommandInteraction) => {
-          const key = i.options.getString("which", true) as AutoKey;
-          const j = runner.job(key);
-          if (!j) return void (await i.reply({ content: "I don't know that one.", flags: MessageFlags.Ephemeral }));
-          if (j.missing) return void (await i.reply({ content: `${j.name} can't run here: it ${j.missing}.`, flags: MessageFlags.Ephemeral }));
-          runner.setOn(key, onOff === "on");
-          log.info(`auto: ${i.user.id} switched ${j.name} ${onOff}`);
-          await i.reply({ content: `${onOff === "on" ? "🟢" : "⚫"} **${j.name}** is ${onOff}.`, embeds: [statusEmbed()], flags: MessageFlags.Ephemeral });
-        },
-      }),
-    ),
+    ...(["on", "off"] as const).map((onOff): SubcommandDef => ({
+      ...ADMIN,
+      group: G,
+      name: onOff,
+      description: onOff === "on" ? "Switch an automation on" : "Switch an automation off",
+      build: (b) => which(b),
+      execute: async (i: ChatInputCommandInteraction) => {
+        const key = i.options.getString("which", true) as AutoKey;
+        const j = runner.job(key);
+        if (!j) return void (await i.reply({ content: "I don't know that one.", flags: MessageFlags.Ephemeral }));
+        if (j.missing) return void (await i.reply({ content: `${j.name} can't run here: it ${j.missing}.`, flags: MessageFlags.Ephemeral }));
+        runner.setOn(key, onOff === "on");
+        log.info(`auto: ${i.user.id} switched ${j.name} ${onOff}`);
+        await i.reply({ content: `${onOff === "on" ? "🟢" : "⚫"} **${j.name}** is ${onOff}.`, embeds: [statusEmbed()], flags: MessageFlags.Ephemeral });
+      },
+    })),
     {
       ...ADMIN,
       group: G,
@@ -305,14 +368,20 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
       execute: async (i) => {
         const key = i.options.getString("which", true) as AutoKey;
         const j = runner.job(key);
-        if (!j || j.missing) return void (await i.reply({ content: j ? `${j.name} can't run here: it ${j.missing}.` : "I don't know that one.", flags: MessageFlags.Ephemeral }));
+        if (!j || j.missing)
+          return void (await i.reply({ content: j ? `${j.name} can't run here: it ${j.missing}.` : "I don't know that one.", flags: MessageFlags.Ephemeral }));
         await i.deferReply({ flags: MessageFlags.Ephemeral });
         const r = await runner.run(key, true);
         const last = runner.status().find((s) => s.key === key);
         if (last?.error && !r) return void (await i.editReply(`⚠️ ${j.name} failed: ${last.error}`));
         if (!r) return void (await i.editReply(`✅ ${j.name}: nothing to do right now.`));
         await i.editReply({
-          embeds: [new EmbedBuilder().setColor(COLOR[r.level]).setTitle(truncate(`${ICON[r.level]} ${j.name}: ${r.title}`, 256)).setDescription(truncate(r.lines.join("\n") || r.summary || "Nothing to report.", 4000))],
+          embeds: [
+            new EmbedBuilder()
+              .setColor(COLOR[r.level])
+              .setTitle(truncate(`${ICON[r.level]} ${j.name}: ${r.title}`, 256))
+              .setDescription(truncate(r.lines.join("\n") || r.summary || "Nothing to report.", 4000)),
+          ],
         });
       },
     },
@@ -348,8 +417,13 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
       ctx.notifier.subscribe((ev) => {
         if (ev.type === "media" && (ev.source === "radarr" || ev.source === "sonarr")) runner.soon("badfiles");
       });
-      const on = runner.status().filter((s) => s.on).map((s) => s.name.toLowerCase());
-      log.info(`auto: ${on.length ? on.join(", ") : "no automations"} on${approvals.pending().length ? ` · ${approvals.pending().length} waiting for an admin's OK` : ""}`);
+      const on = runner
+        .status()
+        .filter((s) => s.on)
+        .map((s) => s.name.toLowerCase());
+      log.info(
+        `auto: ${on.length ? on.join(", ") : "no automations"} on${approvals.pending().length ? ` · ${approvals.pending().length} waiting for an admin's OK` : ""}`,
+      );
     },
     stop: () => runner.stop(),
   };

@@ -7,8 +7,8 @@ import { TtlCache } from "../core/ttlCache.js";
 import { keys } from "../notify/events.js";
 import type { Adapters } from "./arr.js";
 import type { Target } from "./types.js";
-
-type Json = Record<string, any>;
+import { pad2 } from "../core/util.js";
+import type { Json } from "../core/util.js";
 
 export interface LibraryEntry {
   value: string;
@@ -44,7 +44,11 @@ export class Library {
       const movies = await a.api.call<Json[]>(`/movie`);
       out = movies
         .filter((m) => m.hasFile)
-        .map((m) => ({ value: `m:${m.id}`, name: `🎬 ${m.title}${m.year ? ` (${m.year})` : ""}`, haystack: fold(`${m.title} ${m.originalTitle ?? ""} ${m.year ?? ""}`) }));
+        .map((m) => ({
+          value: `m:${m.id}`,
+          name: `🎬 ${m.title}${m.year ? ` (${m.year})` : ""}`,
+          haystack: fold(`${m.title} ${m.originalTitle ?? ""} ${m.year ?? ""}`),
+        }));
     } else if (app === "sonarr") {
       const series = await a.api.call<Json[]>(`/series`);
       out = series
@@ -111,7 +115,10 @@ export async function resolveTarget(adapters: Adapters, pick: string, season?: n
   if (m[1] === "s") {
     const a = adapters.sonarr;
     if (!a) throw new TargetError("Redownloads for TV shows aren't set up yet.");
-    if (season === undefined) throw new TargetError("Which season? Add the **season** option, plus **episode** for a single episode (leave episode empty to replace the whole season).");
+    if (season === undefined)
+      throw new TargetError(
+        "Which season? Add the **season** option, plus **episode** for a single episode (leave episode empty to replace the whole season).",
+      );
     const [series, episodes] = await Promise.all([
       a.api.call<Json>(`/series/${id}`),
       a.api.call<Json[]>(`/episode`, { query: { seriesId: id, seasonNumber: season } }),
@@ -120,13 +127,13 @@ export async function resolveTarget(adapters: Adapters, pick: string, season?: n
     const sLabel = season === 0 ? "Specials" : `Season ${season}`;
     if (episode !== undefined) {
       const ep = episodes.find((e) => e.episodeNumber === episode);
-      if (!ep) throw new TargetError(`**${series.title}** has no S${pad(season)}E${pad(episode)}.`);
-      if (!ep.hasFile) throw new TargetError(`**${series.title}** S${pad(season)}E${pad(episode)} isn't on Plex yet, so there's nothing to replace.`);
+      if (!ep) throw new TargetError(`**${series.title}** has no S${pad2(season)}E${pad2(episode)}.`);
+      if (!ep.hasFile) throw new TargetError(`**${series.title}** S${pad2(season)}E${pad2(episode)} isn't on Plex yet, so there's nothing to replace.`);
       return {
         kind: "episode",
         app: "sonarr",
         key: `sonarr:${id}:${season}:${ep.id}`,
-        label: `${series.title} S${pad(season)}E${pad(episode)}${ep.title && ep.title !== "TBA" ? ` · ${ep.title}` : ""}`,
+        label: `${series.title} S${pad2(season)}E${pad2(episode)}${ep.title && ep.title !== "TBA" ? ` · ${ep.title}` : ""}`,
         posterUrl: poster(series.images),
         ids: { seriesId: id, seasonNumber: season, episodeIds: [ep.id] },
         weight: 1,
@@ -163,5 +170,3 @@ export async function resolveTarget(adapters: Adapters, pick: string, season?: n
     dedupeKeys: [keys.album(artistName, al.title)],
   };
 }
-
-const pad = (n: number) => String(n).padStart(2, "0");

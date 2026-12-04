@@ -117,7 +117,9 @@ export class PlexClient {
 
   /** Plex's own search across the server (its fuzzy matching and alternate titles). */
   async search(query: string, limit = 10): Promise<PlexMeta[]> {
-    const res = await this.call<Container<{ Hub?: Array<{ type?: string; Metadata?: PlexMeta[] }> }>>(`/hubs/search`, { query: { query, limit, includeGuids: 1 } });
+    const res = await this.call<Container<{ Hub?: Array<{ type?: string; Metadata?: PlexMeta[] }> }>>(`/hubs/search`, {
+      query: { query, limit, includeGuids: 1 },
+    });
     return (res.MediaContainer.Hub ?? []).flatMap((h) => h.Metadata ?? []);
   }
 

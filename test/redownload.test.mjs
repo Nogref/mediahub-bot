@@ -55,7 +55,14 @@ function setup(overrides = {}) {
 function slash(registry, name, sub, options = {}, extra = {}) {
   const [group, leaf] = sub?.includes(" ") ? sub.split(" ") : [undefined, sub];
   const i = fakeInteraction({ options: { ...options, __sub: leaf, __group: group }, ...extra });
-  Object.assign(i, { commandName: name, guildId: "g1", isChatInputCommand: () => true, isAutocomplete: () => false, isMessageComponent: () => false, isRepliable: () => true });
+  Object.assign(i, {
+    commandName: name,
+    guildId: "g1",
+    isChatInputCommand: () => true,
+    isAutocomplete: () => false,
+    isMessageComponent: () => false,
+    isRepliable: () => true,
+  });
   return registry.handle(i).then(() => i);
 }
 function click(registry, customId, extra = {}, values) {
@@ -81,7 +88,14 @@ async function waitFor(fn, ms = 3000) {
   throw new Error("waitFor timed out");
 }
 const link = (rstore, id = "u1", plexUserId = 42, hasAccess = true) =>
-  rstore.saveLink({ discordUserId: id, plexUserId, plexUsername: plexUserId === 42 ? "alice" : "bob", hasAccess, linkedAt: Date.now(), verifiedAt: Date.now() });
+  rstore.saveLink({
+    discordUserId: id,
+    plexUserId,
+    plexUsername: plexUserId === 42 ? "alice" : "bob",
+    hasAccess,
+    linkedAt: Date.now(),
+    verifiedAt: Date.now(),
+  });
 
 /** /redownload start → confirmation card → Replace. Returns the job. */
 async function startJob(env, options, extra = {}, { pick } = {}) {
@@ -105,7 +119,11 @@ test("release picking: only 'existing file' rejections, never the same release, 
   const opts = { kind: "movie", excludeTitles: ["Heat.1995.1080p.BluRay.x264-OLD.mkv"], currentSize: 8e9 };
   const picked = pickCandidates(releases, opts).map((r) => r.title);
   assert.deepEqual(picked, ["Heat.1995.1080p.BluRay.x264-GOOD", "Heat.1995.1080p.WEB-DL-OK", "Heat.1995.720p.BluRay-SMALLER"]);
-  const why = (t) => disqualify(releases.find((r) => r.title === t), opts);
+  const why = (t) =>
+    disqualify(
+      releases.find((r) => r.title === t),
+      opts,
+    );
   assert.equal(why("Heat.1995.2160p.REMUX-BIG"), "Not wanted in profile");
   assert.equal(why("Heat.1995.1080p.BluRay.x264-OLD"), "same release as before");
   assert.equal(why("Heat.1995.Sample-TINY"), "suspiciously small");
@@ -117,7 +135,12 @@ test("release picking: only 'existing file' rejections, never the same release, 
 });
 
 test("import messages: only 'not an upgrade' blocks lead to a swap", () => {
-  for (const m of [NOT_UPGRADE, "Not a quality revision upgrade for existing movie file(s)", "Not a Custom Format upgrade for existing episode file(s)", "Not an upgrade for existing track file(s)"]) {
+  for (const m of [
+    NOT_UPGRADE,
+    "Not a quality revision upgrade for existing movie file(s)",
+    "Not a Custom Format upgrade for existing episode file(s)",
+    "Not an upgrade for existing track file(s)",
+  ]) {
     assert.ok(isNotUpgradeMessage(m), m);
   }
   assert.ok(!isNotUpgradeMessage("No audio tracks detected"));
@@ -220,7 +243,16 @@ test("movie: grab → download (old copy kept) → swap via recycling bin → im
 
   // An "import blocked" alert for this download is covered by the redownload log.
   const dl = env.rstore.job(job.id).downloadId;
-  env.notifier.publish([{ type: "alert", source: "Radarr", level: "warn", title: "Radarr: manual interaction required", message: "x", dedupeKey: `Radarr:ManualInteractionRequired:${dl}` }]);
+  env.notifier.publish([
+    {
+      type: "alert",
+      source: "Radarr",
+      level: "warn",
+      title: "Radarr: manual interaction required",
+      message: "x",
+      dedupeKey: `Radarr:ManualInteractionRequired:${dl}`,
+    },
+  ]);
 
   mock.finish("Heat.1995.1080p.BluRay.x264-GOOD", { messages: [NOT_UPGRADE] });
   await env.engine.tick(job.id);
@@ -232,7 +264,10 @@ test("movie: grab → download (old copy kept) → swap via recycling bin → im
   await env.engine.tick(job.id);
   const done = env.rstore.job(job.id);
   assert.equal(done.state, "done");
-  assert.ok(mock.calls.some((c) => c.method === "POST" && c.path === "/radarr/api/v3/history/failed/1"), "old release blocklisted");
+  assert.ok(
+    mock.calls.some((c) => c.method === "POST" && c.path === "/radarr/api/v3/history/failed/1"),
+    "old release blocklisted",
+  );
   assert.match(text(env.client.dms.at(-1).payload), /Heat \(1995\).* fixed and ready to watch/);
 
   // One log entry, edited along the way, ending ✅.
@@ -309,7 +344,7 @@ test("episode: failed downloads retry other releases, then give up with the orig
   j = env.rstore.job(job.id);
   assert.equal(j.state, "failed");
   assert.equal(j.changedFiles, false);
-  assert.ok(!mock.calls.some((c) => c.path.includes("/episodefile")  && c.method === "DELETE"), "never deleted anything");
+  assert.ok(!mock.calls.some((c) => c.path.includes("/episodefile") && c.method === "DELETE"), "never deleted anything");
   assert.match(text(env.client.dms.at(-1).payload), /original is untouched.*didn't count/s);
   const st = await slash(env.registry, "redownload", "status");
   assert.match(text(st.last()), /2 of 2/, "refunded");
@@ -360,7 +395,10 @@ test("episode from a season pack: swaps just that file; the pack itself isn't bl
   const env = setup();
   link(env.rstore);
   const { job } = await startJob(env, { title: "s:5", season: 1, episode: 1 });
-  assert.deepEqual(job.oldGrabs.map((g) => [g.title, g.blocklist]), [["The.Show.S01.1080p-OLDPACK", false]]);
+  assert.deepEqual(
+    job.oldGrabs.map((g) => [g.title, g.blocklist]),
+    [["The.Show.S01.1080p-OLDPACK", false]],
+  );
   assert.ok(!job.candidates.some((c) => c.title.includes("OLDPACK")));
   await until(env, job.id, "downloading");
   await env.engine.tick(job.id);
@@ -422,9 +460,21 @@ test("locks: a running season blocks its episodes; global max; admins bypass lim
   link(env.rstore, "u2", 42); // same plex account in a test is fine for this check
   const { job } = await startJob(env, { title: "s:5", season: 1 });
   await until(env, job.id, "downloading");
-  const i = await slash(env.registry, "redownload", "start", { title: "s:5", season: 1, episode: 2, problem: "video", details: "blocky video all over" }, { userId: "u2" });
+  const i = await slash(
+    env.registry,
+    "redownload",
+    "start",
+    { title: "s:5", season: 1, episode: 2, problem: "video", details: "blocky video all over" },
+    { userId: "u2" },
+  );
   assert.match(text(i.last()), /already being replaced/);
-  const a = await slash(env.registry, "redownload", "start", { title: "s:5", season: 1, episode: 2, problem: "video", details: "blocky video all over" }, ADMIN);
+  const a = await slash(
+    env.registry,
+    "redownload",
+    "start",
+    { title: "s:5", season: 1, episode: 2, problem: "video", details: "blocky video all over" },
+    ADMIN,
+  );
   assert.match(text(a.last()), /already being replaced/, "admins can't double up on one title either");
 });
 
@@ -438,7 +488,9 @@ test("approve-first: waits for an admin; deny refunds and tells them; approve st
   assert.match(reply, /Sent to the admins/);
   assert.match(reply, /waiting for an admin to OK it/);
   assert.ok(!mock.calls.some((c) => c.method === "POST" && c.path.endsWith("/release")), "nothing grabbed yet");
-  const logRow = posts(env.client, "c-rdlog")[0].payload.components[0].toJSON().components.map((b) => b.custom_id);
+  const logRow = posts(env.client, "c-rdlog")[0]
+    .payload.components[0].toJSON()
+    .components.map((b) => b.custom_id);
   assert.deepEqual(logRow, [`rdl:approve:${job.id}`, `rdl:deny:${job.id}`, "rdl:ban:u1"]);
 
   await click(env.registry, `rdl:deny:${job.id}`, ADMIN);
@@ -584,7 +636,10 @@ test("tracker: DMs closed → the reply says where to look, /redownload status s
   const out = st.last();
   assert.match(text(out), /Fixing Heat \(1995\)/);
   assert.match(text(out), /Redownloads left:\*\* 1 of 2/);
-  assert.deepEqual(out.components[0].toJSON().components.map((b) => b.custom_id), [`rdt:refresh:${job.id}`, `rdt:cancel:${job.id}`]);
+  assert.deepEqual(
+    out.components[0].toJSON().components.map((b) => b.custom_id),
+    [`rdt:refresh:${job.id}`, `rdt:cancel:${job.id}`],
+  );
   assert.doesNotMatch(text(out), JARGON);
 
   // Closed DMs only fall back to an @ in announcements while announcements are on.

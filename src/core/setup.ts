@@ -41,7 +41,7 @@ export function registrationHint(code: number | undefined, applicationId: string
     case 50001:
       return `Discord says "Missing Access": the bot was added without the applications.commands scope, or it isn't in that server. Re-invite it with: ${inviteUrl(applicationId)}`;
     case 10004:
-      return "Discord says \"Unknown Guild\": GUILD_ID isn't a valid server ID. Right-click your server icon → Copy Server ID (Developer Mode must be on).";
+      return 'Discord says "Unknown Guild": GUILD_ID isn\'t a valid server ID. Right-click your server icon → Copy Server ID (Developer Mode must be on).';
     case 50035:
       return "Discord rejected the command definitions (invalid form body). Please report this with the full log.";
     case 30032:

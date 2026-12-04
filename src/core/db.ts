@@ -117,6 +117,15 @@ export class Store {
     this.db = new Database(path.join(dataDir, "bot.db"));
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 3000");
+    // Every query string is compiled once and reused (here and in the other stores that use `sql`).
+    // Safe because nothing iterates a statement or switches it to pluck/raw mode.
+    const prepare = this.db.prepare.bind(this.db);
+    const compiled = new Map<string, Database.Statement>();
+    this.db.prepare = ((source: string) => {
+      let st = compiled.get(source);
+      if (!st) compiled.set(source, (st = prepare(source)));
+      return st;
+    }) as Database.Database["prepare"];
     this.migrate();
   }
 
@@ -274,7 +283,9 @@ export class Store {
 
   /** A member's still-pending requests plus those completed in the last `recentDays`. */
   requestsForUser(userId: string, recentDays = 14): { pending: TrackedRequest[]; done: Array<TrackedRequest & { notifiedAt: number }> } {
-    const pending = (this.db.prepare("SELECT * FROM requests WHERE discord_user_id = ? AND status = 'pending' ORDER BY created_at DESC").all(userId) as Row[]).map(toRequest);
+    const pending = (
+      this.db.prepare("SELECT * FROM requests WHERE discord_user_id = ? AND status = 'pending' ORDER BY created_at DESC").all(userId) as Row[]
+    ).map(toRequest);
     const since = Date.now() - recentDays * 86_400_000;
     const done = (
       this.db
@@ -286,7 +297,10 @@ export class Store {
 
   /** Requests made through the bot since `sinceMs` (for the stats board). */
   requestCountSince(sinceMs: number): { total: number; movie: number; tv: number; album: number } {
-    const rows = this.db.prepare("SELECT kind, COUNT(*) AS n FROM requests WHERE created_at >= ? GROUP BY kind").all(sinceMs) as Array<{ kind: string; n: number }>;
+    const rows = this.db.prepare("SELECT kind, COUNT(*) AS n FROM requests WHERE created_at >= ? GROUP BY kind").all(sinceMs) as Array<{
+      kind: string;
+      n: number;
+    }>;
     const by = Object.fromEntries(rows.map((r) => [r.kind, r.n])) as Record<string, number>;
     return { total: rows.reduce((a, r) => a + r.n, 0), movie: by.movie ?? 0, tv: by.tv ?? 0, album: by.album ?? 0 };
   }
@@ -391,7 +405,9 @@ export class Store {
   }
   setServiceState(service: string, up: boolean, changedAt: number) {
     this.db
-      .prepare("INSERT INTO service_state(service, up, changed_at) VALUES(?, ?, ?) ON CONFLICT(service) DO UPDATE SET up = excluded.up, changed_at = excluded.changed_at")
+      .prepare(
+        "INSERT INTO service_state(service, up, changed_at) VALUES(?, ?, ?) ON CONFLICT(service) DO UPDATE SET up = excluded.up, changed_at = excluded.changed_at",
+      )
       .run(service, up ? 1 : 0, changedAt);
   }
 }

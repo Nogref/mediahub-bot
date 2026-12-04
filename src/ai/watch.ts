@@ -49,7 +49,12 @@ export function wantedGenres(q: Pick<WatchQuery, "mood" | "genre" | "like">): st
   const words = `${q.mood ?? ""} ${q.genre ?? ""}`.toLowerCase();
   const out = new Set<string>();
   for (const [re, genres] of MOODS) if (re.test(words)) genres.forEach((g) => out.add(g));
-  for (const g of (q.genre ?? "").toLowerCase().split(/,|\/| and | or /).map((x) => x.trim()).filter((x) => x.length > 2)) out.add(g);
+  for (const g of (q.genre ?? "")
+    .toLowerCase()
+    .split(/,|\/| and | or /)
+    .map((x) => x.trim())
+    .filter((x) => x.length > 2))
+    out.add(g);
   for (const g of q.like?.genres ?? []) out.add(g.toLowerCase());
   return [...out];
 }
@@ -97,7 +102,13 @@ export function runtime(ms: number | undefined): string {
 
 /** "funny · under 2 hours · movies" for headings. */
 export function describeQuery(q: WatchQuery): string {
-  return [q.mood, q.genre, q.like ? `like ${labelOf(q.like)}` : "", q.maxMinutes ? `under ${runtime(q.maxMinutes * 60_000)}` : "", q.kind === "movie" ? "movies" : q.kind === "show" ? "shows" : ""]
+  return [
+    q.mood,
+    q.genre,
+    q.like ? `like ${labelOf(q.like)}` : "",
+    q.maxMinutes ? `under ${runtime(q.maxMinutes * 60_000)}` : "",
+    q.kind === "movie" ? "movies" : q.kind === "show" ? "shows" : "",
+  ]
     .filter(Boolean)
     .join(" · ");
 }

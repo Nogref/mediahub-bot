@@ -12,8 +12,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Store } from "../core/db.js";
 import type { Payload } from "./virtual.js";
-
-type Json = Record<string, any>;
+import type { Json } from "../core/util.js";
 
 export interface StoredCard {
   id: string;
@@ -43,7 +42,13 @@ export interface StoredCard {
 /** One row of buttons, or one menu, as the card app draws it. */
 export type ViewRow =
   | { kind: "buttons"; buttons: Array<{ id?: string; url?: string; label: string; emoji?: ViewEmoji; style: number; disabled: boolean }> }
-  | { kind: "select"; id: string; placeholder: string; disabled: boolean; options: Array<{ label: string; value: string; description?: string; emoji?: ViewEmoji; default?: boolean }> };
+  | {
+      kind: "select";
+      id: string;
+      placeholder: string;
+      disabled: boolean;
+      options: Array<{ label: string; value: string; description?: string; emoji?: ViewEmoji; default?: boolean }>;
+    };
 export type ViewEmoji = { text: string } | { url: string; name: string };
 
 export interface CardView {
@@ -110,7 +115,9 @@ export class WebCards {
 
   private save(c: StoredCard) {
     this.d.store.sql
-      .prepare("INSERT INTO web_cards (id, conv, parent, updated_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, data = excluded.data")
+      .prepare(
+        "INSERT INTO web_cards (id, conv, parent, updated_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, data = excluded.data",
+      )
       .run(c.id, c.conv, c.parent ?? null, c.updatedAt, JSON.stringify(c));
   }
 
@@ -121,7 +128,9 @@ export class WebCards {
   }
 
   children(id: string): StoredCard[] {
-    return (this.d.store.sql.prepare("SELECT data FROM web_cards WHERE parent = ? ORDER BY rowid").all(id) as Array<{ data: string }>).map((r) => JSON.parse(r.data));
+    return (this.d.store.sql.prepare("SELECT data FROM web_cards WHERE parent = ? ORDER BY rowid").all(id) as Array<{ data: string }>).map((r) =>
+      JSON.parse(r.data),
+    );
   }
 
   /** A new card. A reply to a reply goes under the first card, so cards nest one level. */
@@ -241,7 +250,11 @@ export class WebCards {
       url: e.url,
       description: e.description ? names(String(e.description)) : undefined,
       author: e.author ? { name: e.author.name, url: e.author.url, icon: img(e.author.icon_url) } : undefined,
-      fields: ((e.fields as Json[] | undefined) ?? []).map((f) => ({ name: names(String(f.name ?? "")), value: names(String(f.value ?? "")), inline: Boolean(f.inline) })),
+      fields: ((e.fields as Json[] | undefined) ?? []).map((f) => ({
+        name: names(String(f.name ?? "")),
+        value: names(String(f.value ?? "")),
+        inline: Boolean(f.inline),
+      })),
       thumbnail: img(e.thumbnail?.url),
       image: img(e.image?.url),
       footer: e.footer ? { text: names(String(e.footer.text ?? "")), icon: img(e.footer.icon_url) } : undefined,
@@ -254,7 +267,11 @@ export class WebCards {
       rows: c.deleted ? [] : rowsOf(p.components),
       deleted: c.deleted || undefined,
       tracker: p.tracker,
-      children: withChildren ? this.children(c.id).filter((x) => !x.deleted).map((x) => this.view(x, false)) : [],
+      children: withChildren
+        ? this.children(c.id)
+            .filter((x) => !x.deleted)
+            .map((x) => this.view(x, false))
+        : [],
     };
   }
 

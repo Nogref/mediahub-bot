@@ -3,11 +3,11 @@
  * is, edits their DM card, and sends one short DM when it's ready (or can't be
  * found for a day, or was declined). Replaces "@ you in announcements".
  */
-import type { Client, SendableChannels } from "discord.js";
-import type { Config } from "../config.js";
+import type { Client } from "discord.js";
+import { type Config, logChannelOf } from "../config.js";
 import type { Store, TrackedRequest } from "../core/db.js";
 import type { FixOutcome } from "../core/module.js";
-import { dm } from "../core/discord.js";
+import { dm, sendableChannel } from "../core/discord.js";
 import { log } from "../core/logger.js";
 import { alertAdmins } from "../notify/outbox.js";
 import { claim, claimedBy, release } from "../auto/runner.js";
@@ -16,6 +16,7 @@ import { requestLabel, signature, trackerPayload } from "./render.js";
 import { RQ_FINAL, type RequestTrackerStore, type RqTracker } from "./store.js";
 import type { TrackerHome } from "../ai/virtual.js";
 import { mention, pingable, isWebUser, onWebsite } from "../core/people.js";
+import { repeat } from "../core/util.js";
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -53,19 +54,21 @@ interface Editable {
 }
 
 export class RequestEngine {
-  private timer?: NodeJS.Timeout;
+  private stopTimer?: () => void;
   private readonly busy = new Set<number>();
   private readonly shown = new Map<number, string>();
   private readonly replies = new Map<number, { i: Editable; at: number; header: string }>();
 
   constructor(private readonly d: RequestEngineDeps) {}
 
+  /** Checks everything that's due every `intervalMs` (a slow pass delays the next one, never overlaps it). Safe to call twice. */
   start(intervalMs = 30 * SEC) {
-    this.timer = setInterval(() => void this.tickAll(), intervalMs);
+    this.stopTimer ??= repeat("requests: checking", intervalMs, () => this.tickAll());
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    this.stopTimer?.();
+    this.stopTimer = undefined;
   }
 
   async tickAll() {
@@ -206,7 +209,10 @@ export class RequestEngine {
 
       // Back off while the apps are unreachable (up to 30 minutes).
       if (!checked) t.nextCheckAt = now + Math.min(30 * MIN, (EVERY[t.state] ?? 3 * MIN) * 2 ** Math.min(t.errorCount ?? 1, 5));
-      else t.nextCheckAt = now + Math.min(EVERY[t.state] ?? 3 * MIN, t.state === "not_out" && t.releaseAt && t.releaseAt > now ? Math.max(MIN, t.releaseAt - now + MIN) : Infinity);
+      else
+        t.nextCheckAt =
+          now +
+          Math.min(EVERY[t.state] ?? 3 * MIN, t.state === "not_out" && t.releaseAt && t.releaseAt > now ? Math.max(MIN, t.releaseAt - now + MIN) : Infinity);
       if (RQ_FINAL.includes(t.state)) t.finishedAt = now;
       this.d.tstore.save(t);
       await this.update(r, t, force);
@@ -224,8 +230,7 @@ export class RequestEngine {
   /** Copies a fresh snapshot onto the tracker and notes whether anything moved. */
   private apply(t: RqTracker, s: Snapshot) {
     const prev = t.state === "stalled" ? "searching" : t.state;
-    const moved =
-      s.state !== prev || s.onPlex > (t.onPlex ?? 0) || (s.progress ?? -1) > (t.progress ?? -1) || (s.tracks?.have ?? 0) > (t.tracks?.have ?? 0);
+    const moved = s.state !== prev || s.onPlex > (t.onPlex ?? 0) || (s.progress ?? -1) > (t.progress ?? -1) || (s.tracks?.have ?? 0) > (t.tracks?.have ?? 0);
     const now = Date.now();
     // Waiting for approval or a release date isn't "stuck": the 24h clock starts once it's out.
     if (moved || s.state === "approval" || s.state === "not_out") t.lastActivityAt = now;
@@ -269,15 +274,15 @@ export class RequestEngine {
   }
 
   private logChannel() {
-    return this.d.cfg.channels.redownloadLog ?? this.d.cfg.channels.admin;
+    return logChannelOf(this.d.cfg);
   }
 
   private async postLog(text: string, title = "A request needs a look") {
     alertAdmins({ level: "warn", title, text, source: "request tracker" });
     const id = this.logChannel();
     if (!id) return;
-    const ch = await this.d.client.channels.fetch(id).catch(() => null);
-    if (ch?.isSendable()) await (ch as SendableChannels).send({ content: text.slice(0, 2000), allowedMentions: { parse: [] } }).catch(() => undefined);
+    const ch = await sendableChannel(this.d.client, id);
+    if (ch) await ch.send({ content: text.slice(0, 2000), allowedMentions: { parse: [] } }).catch(() => undefined);
   }
 
   private app(r: TrackedRequest) {
@@ -366,7 +371,13 @@ export class RequestEngine {
   private async alertStalled(r: TrackedRequest, t: RqTracker) {
     const label = requestLabel(r);
     const ai = t.aiFix?.summary ? `\n🤖 The AI helper ${t.aiFix.fixed ? "tried a fix earlier" : "had a look"}: ${t.aiFix.summary}` : "";
-    const tv = r.kind === "tv" && t.seasons?.length ? ` (${t.seasons.filter((s) => s.aired > s.onPlex).map((s) => `S${s.season}: ${s.aired - s.onPlex} missing`).join(", ")})` : "";
+    const tv =
+      r.kind === "tv" && t.seasons?.length
+        ? ` (${t.seasons
+            .filter((s) => s.aired > s.onPlex)
+            .map((s) => `S${s.season}: ${s.aired - s.onPlex} missing`)
+            .join(", ")})`
+        : "";
     if (t.state === "downloading") {
       await this.say(r, `⚠️ The download of **${label}** has been stuck for a day. I've let the admins know, and I'll keep watching.`);
       await this.postLog(
@@ -408,7 +419,10 @@ export class RequestEngine {
           ? `⌛ Some of ${label} is on Plex, but the rest still hasn't turned up, so I've stopped watching for it. The admins know about it.`
           : `⌛ ${label} still hasn't turned up, so I've stopped watching for it. The admins know about it.`,
       );
-      await this.postLog(`⌛ Stopped tracking **${requestLabel(r)}** for ${mention(r.discordUserId)} after ${this.d.cfg.notify.trackDays} days; it never downloaded. Check ${this.app(r)}.`, `Gave up on: ${requestLabel(r)}`);
+      await this.postLog(
+        `⌛ Stopped tracking **${requestLabel(r)}** for ${mention(r.discordUserId)} after ${this.d.cfg.notify.trackDays} days; it never downloaded. Check ${this.app(r)}.`,
+        `Gave up on: ${requestLabel(r)}`,
+      );
     }
   }
 
@@ -418,7 +432,7 @@ export class RequestEngine {
     if (sent || !important || isWebUser(r.discordUserId)) return;
     const channelId = this.d.fallbackChannel?.();
     if (!channelId) return;
-    const ch = await this.d.client.channels.fetch(channelId).catch(() => null);
-    if (ch?.isSendable()) await (ch as SendableChannels).send({ content: `${mention(r.discordUserId)} ${line}`, allowedMentions: { users: pingable(r.discordUserId) } }).catch(() => undefined);
+    const ch = await sendableChannel(this.d.client, channelId);
+    if (ch) await ch.send({ content: `${mention(r.discordUserId)} ${line}`, allowedMentions: { users: pingable(r.discordUserId) } }).catch(() => undefined);
   }
 }

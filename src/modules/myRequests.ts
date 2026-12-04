@@ -10,14 +10,13 @@ import { albumComplete } from "../services/lidarr.js";
 import { trackerEmbed } from "../requests/render.js";
 import { RequestTrackerStore } from "../requests/store.js";
 import { MediaStatus, type SeerrDownload } from "../services/seerr.js";
+import { percentDone } from "../core/util.js";
 
 const ICON: Record<TrackedRequest["kind"], string> = { movie: "🎬", tv: "📺", album: "💿" };
 const STUCK_MS = 3 * 86_400_000;
 const MAX_CARDS = 4;
 
-function pct(size: number, left: number): number {
-  return size > 0 ? Math.max(0, Math.min(100, Math.round(((size - left) / size) * 100))) : 0;
-}
+const pct = (size: number, left: number) => percentDone(size, left) ?? 0;
 
 function downloadLine(items: Array<{ size: number; sizeLeft: number; eta?: string }>): string {
   const size = items.reduce((a, d) => a + d.size, 0);
@@ -103,7 +102,8 @@ export const myRequests: ModuleFactory = (ctx) => {
             await i.editReply("You haven't requested anything lately. Try `/request movie`, `/request series` or `/request album`.");
             return;
           }
-          const label = (r: TrackedRequest) => `${ICON[r.kind]} **${truncate(r.title, 80)}**${r.artistName ? ` by ${truncate(r.artistName, 40)}` : ""}${r.year ? ` (${r.year})` : ""}`;
+          const label = (r: TrackedRequest) =>
+            `${ICON[r.kind]} **${truncate(r.title, 80)}**${r.artistName ? ` by ${truncate(r.artistName, 40)}` : ""}${r.year ? ` (${r.year})` : ""}`;
 
           // Newest first: a full tracker card for the first few, a line each for the rest.
           const newest = [...pending].sort((a, b) => b.createdAt - a.createdAt);
@@ -117,7 +117,9 @@ export const myRequests: ModuleFactory = (ctx) => {
           const sections: string[] = [];
           if (rest.length) {
             const more = pending.length - cards.filter(Boolean).length - rest.length;
-            sections.push(`**Also on the way**\n${rest.map((r, idx) => `${label(r)}\n${statuses[idx]} · asked ${ts(r.createdAt)}`).join("\n\n")}${more > 0 ? `\n…and ${more} more` : ""}`);
+            sections.push(
+              `**Also on the way**\n${rest.map((r, idx) => `${label(r)}\n${statuses[idx]} · asked ${ts(r.createdAt)}`).join("\n\n")}${more > 0 ? `\n…and ${more} more` : ""}`,
+            );
           }
           if (done.length) sections.push(`**Landed recently**\n${done.map((r) => `${label(r)} · ${ts(r.notifiedAt)}`).join("\n")}`);
           const embeds = cards.filter((e): e is NonNullable<typeof e> => Boolean(e));

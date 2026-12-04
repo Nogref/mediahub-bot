@@ -215,7 +215,14 @@ export class AiHelper {
 
   private systemFor(c: Conversation, asker: Asker): string {
     if (c.where === "fix") return fixPrompt(this.d.serverName(), this.d.cfg.ai.instructions, Boolean(this.d.cfg.ai.botToolsUrl));
-    return systemPrompt({ server: this.d.serverName(), asker, where: c.where, help: this.d.help(), extra: this.d.cfg.ai.instructions, botTools: Boolean(this.d.cfg.ai.botToolsUrl) });
+    return systemPrompt({
+      server: this.d.serverName(),
+      asker,
+      where: c.where,
+      help: this.d.help(),
+      extra: this.d.cfg.ai.instructions,
+      botTools: Boolean(this.d.cfg.ai.botToolsUrl),
+    });
   }
 
   /**
@@ -226,7 +233,18 @@ export class AiHelper {
     const ai = this.d.cfg.ai;
     const model = this.d.modelTools?.() ?? [];
     const member = ai.memberTools.length ? ai.memberTools : model;
-    const base = c.where === "fix" ? (ai.fixTools.length ? ai.fixTools : member) : c.admin ? (ai.adminTools.length ? ai.adminTools : model.length ? model : member) : member;
+    const base =
+      c.where === "fix"
+        ? ai.fixTools.length
+          ? ai.fixTools
+          : member
+        : c.admin
+          ? ai.adminTools.length
+            ? ai.adminTools
+            : model.length
+              ? model
+              : member
+          : member;
     // The bot's own commands and its Radarr/Sonarr tools (for the stall fixer, just the latter).
     const bot = `server:mcp:${BOT_TOOLS_ID}`;
     return ai.botToolsUrl && !base.includes(bot) ? [...base, bot] : base;
@@ -270,7 +288,8 @@ export class AiHelper {
 
   private reasonFor(err: unknown): string {
     if (err instanceof ApiError && err.kind === "timeout") return "⏱️ That took me too long, so I stopped.";
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return "🔑 I'm not set up right: the AI service turned me away. An admin needs to check my settings.";
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403))
+      return "🔑 I'm not set up right: the AI service turned me away. An admin needs to check my settings.";
     if (err instanceof ApiError && err.unreachable) return "😴 My AI brain is offline right now.";
     return "😕 Something went wrong while I was thinking.";
   }
@@ -280,7 +299,13 @@ export class AiHelper {
       log.warn(`ai: Open WebUI reported an error in chat ${r.chatId}: ${r.error}`);
       return [{ content: "😕 Something went wrong while I was working on that. Try again in a minute, or use the commands (`/help`)." }];
     }
-    return renderAnswer({ text: r.text, convId: c.id, pending: r.pending, servers: serverIds(this.toolsFor(c)), didSomething: r.calls.some((x) => x.status === "completed") });
+    return renderAnswer({
+      text: r.text,
+      convId: c.id,
+      pending: r.pending,
+      servers: serverIds(this.toolsFor(c)),
+      didSomething: r.calls.some((x) => x.status === "completed"),
+    });
   }
 
   /** Sends what they said and posts the answer. */
@@ -297,7 +322,9 @@ export class AiHelper {
       if (c.pending) {
         const p = c.pending;
         c.pending = undefined;
-        await this.d.owui.resolve(c.chatId!, p.messageId, p.callId, false, 60_000).catch((err) => log.debug(`ai: couldn't cancel a pending approval: ${(err as Error).message}`));
+        await this.d.owui
+          .resolve(c.chatId!, p.messageId, p.callId, false, 60_000)
+          .catch((err) => log.debug(`ai: couldn't cancel a pending approval: ${(err as Error).message}`));
       }
       let r: TurnResult;
       try {
@@ -350,7 +377,14 @@ export class AiHelper {
     owner: { requestId?: number; key?: string; userId: string; name: string; logChannelId?: string },
     onWaiting: (c: Conversation, replies: Reply[]) => Promise<void>,
   ): Promise<FixOutcome | undefined> {
-    const c = this.open(owner.key ?? `fix:${owner.requestId}`, { where: "fix", ownerId: owner.userId, ownerName: owner.name, admin: true, channelId: owner.logChannelId, requestId: owner.requestId });
+    const c = this.open(owner.key ?? `fix:${owner.requestId}`, {
+      where: "fix",
+      ownerId: owner.userId,
+      ownerName: owner.name,
+      admin: true,
+      channelId: owner.logChannelId,
+      requestId: owner.requestId,
+    });
     const text = "text" in stuck ? stuck.text : fixRequestText(stuck);
     let r: TurnResult;
     try {
@@ -370,6 +404,9 @@ export class AiHelper {
 
   private answerAction(p: ToolCall, c: Conversation): string {
     const name = renderAnswer({ text: "", convId: c.id, pending: p, servers: serverIds(this.toolsFor(c)) })[0]!.content;
-    return name.replace(/^✋ \*\*This needs your OK first:\*\* /, "").split("\n")[0]!.toLowerCase();
+    return name
+      .replace(/^✋ \*\*This needs your OK first:\*\* /, "")
+      .split("\n")[0]!
+      .toLowerCase();
   }
 }

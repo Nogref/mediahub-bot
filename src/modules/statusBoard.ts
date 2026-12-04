@@ -10,6 +10,7 @@ import type { AppContext, ModuleFactory, SubcommandDef } from "../core/module.js
 import { healthTargets } from "../services/index.js";
 import { SETUP } from "./parents.js";
 import { alertAdmins } from "../notify/outbox.js";
+import { repeat } from "../core/util.js";
 
 export interface CheckResult {
   key: string;
@@ -164,7 +165,7 @@ export const statusBoard: ModuleFactory = (ctx) => {
   let views: ServiceView[] = [];
   let lastSig = "";
   let lastEditAt = 0;
-  let timer: NodeJS.Timeout | undefined;
+  let stopTicks: (() => void) | undefined;
   let running = false;
 
   const link = (m: { channelId: string; id: string }) => `https://discord.com/channels/${cfg.guildId}/${m.channelId}/${m.id}`;
@@ -226,7 +227,11 @@ export const statusBoard: ModuleFactory = (ctx) => {
     alertAdmins({
       level: t.up ? "ok" : "error",
       title: t.up ? `${t.name} is back up` : `${t.name} is down`,
-      text: t.up ? (mins ? `It was down for ${mins >= 60 ? `${(mins / 60).toFixed(1)} h` : `${mins} min`}.` : undefined) : `The health check says: ${t.error ?? "error"}.`,
+      text: t.up
+        ? mins
+          ? `It was down for ${mins >= 60 ? `${(mins / 60).toFixed(1)} h` : `${mins} min`}.`
+          : undefined
+        : `The health check says: ${t.error ?? "error"}.`,
       key: `status:${t.name}:${t.up ? "up" : "down"}`,
       source: "status board",
     });
@@ -278,7 +283,9 @@ export const statusBoard: ModuleFactory = (ctx) => {
   }
 
   const noChannel = () =>
-    statusChannelId() ? "⚠️ I couldn't post in the status channel. Check my permissions there." : "Set a status channel first: `/setup channels status:#channel`.";
+    statusChannelId()
+      ? "⚠️ I couldn't post in the status channel. Check my permissions there."
+      : "Set a status channel first: `/setup channels status:#channel`.";
 
   const subcommands: SubcommandDef[] = [
     {
@@ -299,7 +306,14 @@ export const statusBoard: ModuleFactory = (ctx) => {
         board = msg;
         if (old && old.id !== msg.id) {
           await old
-            .edit({ embeds: [new EmbedBuilder().setColor(Colors.muted).setTitle("📡 Status board moved").setDescription(`It now lives here: ${link(msg)}`)] })
+            .edit({
+              embeds: [
+                new EmbedBuilder()
+                  .setColor(Colors.muted)
+                  .setTitle("📡 Status board moved")
+                  .setDescription(`It now lives here: ${link(msg)}`),
+              ],
+            })
             .catch(() => undefined);
         }
         await respond(i, `📡 ${old ? "Fresh status board" : "Status board"} posted: ${link(msg)}`);
@@ -340,10 +354,10 @@ export const statusBoard: ModuleFactory = (ctx) => {
       if (cfg.discordToken && !statusChannelId()) log.info("status: no status channel yet (set one with /setup channels status:#channel); /status still works");
       // First tick finds the stored board (or posts a new one) and fills it in.
       await tick();
-      timer = setInterval(() => void tick(), cfg.status.intervalSeconds * 1000);
+      stopTicks = repeat("status: checks", cfg.status.intervalSeconds * 1000, tick);
     },
     stop: () => {
-      if (timer) clearInterval(timer);
+      stopTicks?.();
     },
   };
 };

@@ -190,7 +190,9 @@ export const invites: ModuleFactory = ({ services, store, cfg, client, access })
       .setColor(Colors.info)
       .setTitle(`🎟️ ${active.length} active invite${active.length === 1 ? "" : "s"}${scope}`)
       .setDescription(truncate(lines.join("\n\n"), 4000));
-    const foot = [inactive ? `${inactive} used or expired not shown` : "", !admin && limits.maxActive ? `limit: ${limits.maxActive} active` : ""].filter(Boolean).join(" · ");
+    const foot = [inactive ? `${inactive} used or expired not shown` : "", !admin && limits.maxActive ? `limit: ${limits.maxActive} active` : ""]
+      .filter(Boolean)
+      .join(" · ");
     if (foot) embed.setFooter({ text: foot });
     await i.editReply({ embeds: [embed] });
   }
@@ -240,7 +242,10 @@ export const invites: ModuleFactory = ({ services, store, cfg, client, access })
                 .addChoices({ name: "1 day", value: "1" }, { name: "7 days", value: "7" }, { name: "30 days", value: "30" }, { name: "Never", value: "never" }),
             )
             .addStringOption((o) =>
-              o.setName("uses").setDescription("How many people can use it (default: single use)").addChoices({ name: "Single use", value: "single" }, { name: "Unlimited", value: "unlimited" }),
+              o
+                .setName("uses")
+                .setDescription("How many people can use it (default: single use)")
+                .addChoices({ name: "Single use", value: "single" }, { name: "Unlimited", value: "unlimited" }),
             ),
         execute: create,
       },

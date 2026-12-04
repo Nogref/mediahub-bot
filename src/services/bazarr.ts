@@ -78,7 +78,15 @@ export class BazarrClient implements HealthCheckable {
   async sync(t: { movie?: number; episode?: number }, sub: BazarrSub): Promise<void> {
     await this.call(`subtitles`, {
       method: "PATCH",
-      query: { action: "sync", language: sub.code2, path: sub.path ?? "", type: t.movie ? "movie" : "episode", id: t.movie ?? t.episode, forced: bool(sub.forced), hi: bool(sub.hi) },
+      query: {
+        action: "sync",
+        language: sub.code2,
+        path: sub.path ?? "",
+        type: t.movie ? "movie" : "episode",
+        id: t.movie ?? t.episode,
+        forced: bool(sub.forced),
+        hi: bool(sub.hi),
+      },
       timeoutMs: 180_000,
       as: "text",
     });
@@ -92,7 +100,10 @@ export class BazarrClient implements HealthCheckable {
   }
 
   /** Throws a downloaded subtitle away, never uses it again, and looks for another. */
-  async blacklist(t: { movie?: number; series?: number; episode?: number }, h: { provider: string; subs_id: string; language: string; subtitles_path: string }): Promise<void> {
+  async blacklist(
+    t: { movie?: number; series?: number; episode?: number },
+    h: { provider: string; subs_id: string; language: string; subtitles_path: string },
+  ): Promise<void> {
     if (t.movie) await this.call(`movies/blacklist`, { method: "POST", query: { radarrid: t.movie, ...h }, timeoutMs: 180_000, as: "text" });
     else await this.call(`episodes/blacklist`, { method: "POST", query: { seriesid: t.series, episodeid: t.episode, ...h }, timeoutMs: 180_000, as: "text" });
   }

@@ -27,7 +27,15 @@ function setup() {
 }
 async function slash(registry, name, sub, options = {}, extra = {}) {
   const i = fakeInteraction({ options: { ...options, __sub: sub }, ...extra });
-  Object.assign(i, { commandName: name, guildId: "g1", isChatInputCommand: () => true, isAutocomplete: () => false, isMessageComponent: () => false, isModalSubmit: () => false, isRepliable: () => true });
+  Object.assign(i, {
+    commandName: name,
+    guildId: "g1",
+    isChatInputCommand: () => true,
+    isAutocomplete: () => false,
+    isMessageComponent: () => false,
+    isModalSubmit: () => false,
+    isRepliable: () => true,
+  });
   await registry.handle(i);
   return i;
 }
@@ -114,7 +122,16 @@ test("commands-only: after a restart, cleans up what was posted while offline (o
   const missed = message(env.client, { userId: "u9" });
   const old = message(env.client, { userId: "u9", at: Date.now() - 86_400_000 });
   const mine = message(env.client, { bot: true });
-  env.client.channels.fetch = async () => ({ messages: { fetch: async () => new Map([["1", missed], ["2", old], ["3", mine]]) } });
+  env.client.channels.fetch = async () => ({
+    messages: {
+      fetch: async () =>
+        new Map([
+          ["1", missed],
+          ["2", old],
+          ["3", mine],
+        ]),
+    },
+  });
   await env.modules.find((m) => m.name === "commands-only").start();
   await new Promise((r) => setTimeout(r, 50));
   assert.ok(missed.deleted);

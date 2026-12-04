@@ -21,7 +21,16 @@ export function parseSeerr(body: Body): InboundEvent[] {
   const type = body.notification_type ?? "";
   switch (type) {
     case "TEST_NOTIFICATION":
-      return [{ type: "alert", source: "Seerr", level: "info", title: "Seerr webhook connected", message: "Test notification received.", dedupeKey: `test:seerr:${Date.now()}` }];
+      return [
+        {
+          type: "alert",
+          source: "Seerr",
+          level: "info",
+          title: "Seerr webhook connected",
+          message: "Test notification received.",
+          dedupeKey: `test:seerr:${Date.now()}`,
+        },
+      ];
     case "MEDIA_FAILED":
       return [
         {
@@ -66,7 +75,8 @@ export function parseSeerr(body: Body): InboundEvent[] {
           source: "Seerr",
           level: "warn",
           title: `New ${str(body.issue?.issue_type)?.toLowerCase() ?? ""} issue: ${body.subject ?? "unknown title"}`.replace("  ", " "),
-          message: [str(body.message), body.issue?.reportedBy_username ? `Reported by ${body.issue.reportedBy_username}` : ""].filter(Boolean).join("\n") || undefined,
+          message:
+            [str(body.message), body.issue?.reportedBy_username ? `Reported by ${body.issue.reportedBy_username}` : ""].filter(Boolean).join("\n") || undefined,
           dedupeKey: `seerr:issue:${body.issue?.issue_id ?? body.subject}`,
         },
       ];

@@ -46,7 +46,9 @@ function startSeerr() {
     }
     return send(404, { message: `seerr mock: no route ${p}` });
   });
-  return new Promise((r) => server.listen(0, "127.0.0.1", () => r({ base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((c) => server.close(c)) })));
+  return new Promise((r) =>
+    server.listen(0, "127.0.0.1", () => r({ base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((c) => server.close(c)) })),
+  );
 }
 
 before(async () => {
@@ -114,9 +116,20 @@ test("movie: finding → downloading with a bar and ETA → on Plex, then one sh
   assert.match(c.title, /🎬 Alien \(1979\)/);
   assert.match(c.description, /✅ Requested\n▶️ Finding a copy…\n⬜ Download\n⬜ On Plex/);
   assert.match(c.content, /keep this updated|until it's ready/);
-  assert.deepEqual(c.components[0].toJSON().components.map((b) => b.custom_id), [`rqt:refresh:${id}`]);
+  assert.deepEqual(
+    c.components[0].toJSON().components.map((b) => b.custom_id),
+    [`rqt:refresh:${id}`],
+  );
 
-  arr.state.queue.push({ id: 9001, app: "radarr", movieId: 2, size: 4e9, sizeleft: 1e9, status: "downloading", estimatedCompletionTime: new Date(Date.now() + 20 * 60_000).toISOString() });
+  arr.state.queue.push({
+    id: 9001,
+    app: "radarr",
+    movieId: 2,
+    size: 4e9,
+    sizeleft: 1e9,
+    status: "downloading",
+    estimatedCompletionTime: new Date(Date.now() + 20 * 60_000).toISOString(),
+  });
   await env.engine.tick(id);
   c = card(env.client);
   assert.match(c.description, /✅ Found a copy\n▶️ Downloading {2}▰{8}▱{2} 75% · done <t:\d+:R>/);
@@ -150,7 +163,10 @@ test("TV: one line per requested season; done when everything that's aired is on
   await env.engine.tick(id);
   c = card(env.client);
   assert.match(c.title, /✅ Ready: The Show/);
-  assert.match(texts(env.client)[0], /\*\*The Show \(2020\)\*\* is on Plex now\. Enjoy! 1 more episode is still to air; they'll show up on Plex as they come out\./);
+  assert.match(
+    texts(env.client)[0],
+    /\*\*The Show \(2020\)\*\* is on Plex now\. Enjoy! 1 more episode is still to air; they'll show up on Plex as they come out\./,
+  );
 });
 
 test("not out yet: shows the release date, no stall warnings while waiting", async () => {
@@ -264,7 +280,10 @@ test("requests made on the Seerr website get a tracker for members with their Di
   );
   await env.mod.pollSeerr();
   assert.equal(env.client.dms.filter((d) => d.payload?.embeds).length, before, "nothing new to track yet");
-  assert.ok(!env.client.dms.some((d) => d.to === "u5" && d.payload?.embeds && /Bot One/.test(JSON.stringify(d.payload))), "u5 isn't sent the bot's own request");
+  assert.ok(
+    !env.client.dms.some((d) => d.to === "u5" && d.payload?.embeds && /Bot One/.test(JSON.stringify(d.payload))),
+    "u5 isn't sent the bot's own request",
+  );
   assert.equal(env.store.kvGet("requests.seerrSeen").lastId, 502, "the one that's seconds old is looked at next time");
 });
 
@@ -298,7 +317,14 @@ test("Refresh button: only the requester can use it, and it shows the latest", a
   await env.engine.track(id);
   const press = async (userId) => {
     const i = fakeInteraction({ customId: `rqt:refresh:${id}`, userId });
-    Object.assign(i, { message: { content: "📬 intro" }, isChatInputCommand: () => false, isAutocomplete: () => false, isMessageComponent: () => true, isModalSubmit: () => false, isRepliable: () => true });
+    Object.assign(i, {
+      message: { content: "📬 intro" },
+      isChatInputCommand: () => false,
+      isAutocomplete: () => false,
+      isMessageComponent: () => true,
+      isModalSubmit: () => false,
+      isRepliable: () => true,
+    });
     await env.registry.handle(i);
     return i;
   };
@@ -353,14 +379,18 @@ test("AI: a Seerr request the AI made for someone gets them the usual tracker (o
 
 test("AI: a stuck request goes to the AI first; when it fixes it, the member hears and the admins don't", async () => {
   const seen = [];
-  const env = setup(AI, { stallFixer: async (r, t) => (seen.push({ title: r.title, state: t.state }), { fixed: true, summary: "I started a fresh search and it found a new copy" }) });
+  const env = setup(AI, {
+    stallFixer: async (r, t) => (seen.push({ title: r.title, state: t.state }), { fixed: true, summary: "I started a fresh search and it found a new copy" }),
+  });
   const id = movie(env.store);
   await env.engine.track(id);
   age(env, id, 25 * HOUR);
   await env.engine.tick(id);
   await settle();
   assert.deepEqual(seen, [{ title: "Alien", state: "stalled" }]);
-  assert.deepEqual(texts(env.client), ["🔧 **Alien (1979)** was stuck, so I took a look: I started a fresh search and it found a new copy. I'll keep watching."]);
+  assert.deepEqual(texts(env.client), [
+    "🔧 **Alien (1979)** was stuck, so I took a look: I started a fresh search and it found a new copy. I'll keep watching.",
+  ]);
   assert.equal(logPosts(env.client).length, 0, "admins aren't bothered");
   const t = env.tstore.get(id);
   assert.equal(t.stalledAt, undefined);
@@ -400,7 +430,9 @@ test("AI: if the AI isn't available, a stuck request is reported as before", asy
 });
 
 test("AI: an admin approving the AI's fix later tells the member", async () => {
-  const env = setup(AI, { stallFixer: async () => ({ fixed: false, waiting: true, summary: "it wants to delete a download and is waiting for an admin's OK" }) });
+  const env = setup(AI, {
+    stallFixer: async () => ({ fixed: false, waiting: true, summary: "it wants to delete a download and is waiting for an admin's OK" }),
+  });
   const id = movie(env.store);
   await env.engine.track(id);
   age(env, id, 25 * HOUR);
@@ -411,4 +443,3 @@ test("AI: an admin approving the AI's fix later tells the member", async () => {
   assert.match(texts(env.client).at(-1), /🔧 \*\*Alien \(1979\)\*\* was stuck, so we took a look: we removed a broken download and grabbed a new copy\./);
   assert.equal(env.tstore.get(id).stalledAt, undefined);
 });
-

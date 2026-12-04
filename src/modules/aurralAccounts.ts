@@ -10,7 +10,7 @@
  */
 import { EmbedBuilder, MessageFlags, type ChatInputCommandInteraction, type User } from "discord.js";
 import { randomInt } from "node:crypto";
-import { Colors, dm } from "../core/discord.js";
+import { dm } from "../core/discord.js";
 import { ApiError } from "../core/http.js";
 import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
@@ -95,15 +95,23 @@ export const aurralAccounts: ModuleFactory = ({ services, store, cfg, client }) 
     store.saveAurralAccount(target.id, created.id, created.username ?? username, i.user.id);
     log.info(`aurral: created account "${username}" for Discord user ${target.id} (by ${i.user.id})`);
 
-    const sent = await dm(client, target.id, {
-      content: self ? undefined : `${mention(i.user.id)} set you up with an Aurral account for the music library.`,
-      embeds: [loginEmbed(created.username ?? username, password)],
-    }, { discordOnly: true }); // a password: never by email or push
+    const sent = await dm(
+      client,
+      target.id,
+      {
+        content: self ? undefined : `${mention(i.user.id)} set you up with an Aurral account for the music library.`,
+        embeds: [loginEmbed(created.username ?? username, password)],
+      },
+      { discordOnly: true },
+    ); // a password: never by email or push
     if (sent) {
       await i.editReply(self ? "📬 Done! I've sent your login in a DM." : `📬 Created \`${username}\` and sent the login to ${mention(target.id)} by DM.`);
     } else if (self) {
       // DMs closed: this reply is private, so it's safe to show here.
-      await i.editReply({ content: "Your DMs are closed, so here's your login (only you can see this):", embeds: [loginEmbed(created.username ?? username, password)] });
+      await i.editReply({
+        content: "Your DMs are closed, so here's your login (only you can see this):",
+        embeds: [loginEmbed(created.username ?? username, password)],
+      });
     } else {
       await i.editReply({
         content: `Created \`${username}\`, but ${mention(target.id)} has DMs closed. Pass this on privately:`,
@@ -119,7 +127,8 @@ export const aurralAccounts: ModuleFactory = ({ services, store, cfg, client }) 
       {
         name: "aurral",
         description: "Your own music streaming account: sign up, or see your login",
-        build: (b) => b.addStringOption((o) => o.setName("username").setDescription("Only when signing up. Defaults to your Discord username").setMaxLength(32)),
+        build: (b) =>
+          b.addStringOption((o) => o.setName("username").setDescription("Only when signing up. Defaults to your Discord username").setMaxLength(32)),
         execute: (i) => createFor(i, i.user, i.options.getString("username") ?? undefined),
       },
     ],

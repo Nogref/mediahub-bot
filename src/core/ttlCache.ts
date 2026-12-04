@@ -2,7 +2,10 @@
 export class TtlCache<K, V> {
   private map = new Map<K, { value: V; expires: number }>();
 
-  constructor(private readonly ttlMs: number, private readonly maxEntries = 1000) {}
+  constructor(
+    private readonly ttlMs: number,
+    private readonly maxEntries = 1000,
+  ) {}
 
   get(key: K): V | undefined {
     const hit = this.map.get(key);

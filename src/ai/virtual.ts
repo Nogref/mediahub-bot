@@ -29,8 +29,8 @@ export interface Shown {
   components: Array<{ components?: Array<Record<string, unknown>> }>;
 }
 
-
-const json = (x: unknown): Record<string, unknown> => (x && typeof (x as { toJSON?: unknown }).toJSON === "function" ? (x as { toJSON(): Record<string, unknown> }).toJSON() : (x as Record<string, unknown>));
+const json = (x: unknown): Record<string, unknown> =>
+  x && typeof (x as { toJSON?: unknown }).toJSON === "function" ? (x as { toJSON(): Record<string, unknown> }).toJSON() : (x as Record<string, unknown>);
 
 /** Turns a reply argument into something postable (drops ephemeral flags and reply-only options). */
 export function toPayload(p: unknown): Payload {
@@ -242,7 +242,12 @@ export class VirtualCommand extends VirtualBase {
   readonly options: Record<string, unknown>;
 
   /** `users`: the Discord users named in user options, fetched beforehand. */
-  constructor(d: VirtualDeps, key: string, private readonly values: Opts, private readonly users: Map<string, User> = new Map()) {
+  constructor(
+    d: VirtualDeps,
+    key: string,
+    private readonly values: Opts,
+    private readonly users: Map<string, User> = new Map(),
+  ) {
     super(d);
     const parts = key.split(" ");
     this.commandName = parts[0]!;
@@ -308,9 +313,15 @@ export class VirtualCommand extends VirtualBase {
 export class VirtualAutocomplete extends VirtualCommand {
   choices: Array<{ name: string; value: string | number }> = [];
 
-  constructor(d: VirtualDeps, key: string, values: Opts, private readonly focused: string) {
+  constructor(
+    d: VirtualDeps,
+    key: string,
+    values: Opts,
+    private readonly focused: string,
+  ) {
     super(d, key, values);
-    (this.options as Record<string, unknown>).getFocused = (full?: boolean) => (full ? { name: this.focused, value: String(values[this.focused] ?? "") } : String(values[this.focused] ?? ""));
+    (this.options as Record<string, unknown>).getFocused = (full?: boolean) =>
+      full ? { name: this.focused, value: String(values[this.focused] ?? "") } : String(values[this.focused] ?? "");
   }
   override isChatInputCommand() {
     return false;
@@ -334,7 +345,13 @@ export class VirtualComponent extends VirtualBase {
     super(d);
   }
   get message() {
-    return { id: this.target.handle.id, content: this.target.content, embeds: this.target.embeds, components: this.target.components, flags: { has: () => false } };
+    return {
+      id: this.target.handle.id,
+      content: this.target.content,
+      embeds: this.target.embeds,
+      components: this.target.components,
+      flags: { has: () => false },
+    };
   }
   override isMessageComponent() {
     return true;
@@ -374,7 +391,8 @@ export function describeShown(items: Shown[], max = 3500): string {
     const buttons: string[] = [];
     for (const row of s.components) {
       for (const c of row.components ?? []) {
-        if (c.type === 2 && c.custom_id) buttons.push(`"${String(c.label ?? c.emoji ?? "button")}" (button id: ${String(c.custom_id)}${c.disabled ? ", disabled" : ""})`);
+        if (c.type === 2 && c.custom_id)
+          buttons.push(`"${String(c.label ?? c.emoji ?? "button")}" (button id: ${String(c.custom_id)}${c.disabled ? ", disabled" : ""})`);
         else if (c.type === 2 && c.url) buttons.push(`link "${String(c.label ?? "")}": ${String(c.url)}`);
         else if (c.type === 3 && c.custom_id) {
           const opts = ((c.options as Array<{ label: string; value: string }> | undefined) ?? []).map((o) => `${o.label} = ${o.value}`).join("; ");

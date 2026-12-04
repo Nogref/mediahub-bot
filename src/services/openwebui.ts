@@ -16,6 +16,7 @@
 import { randomUUID } from "node:crypto";
 import type { AiConfig } from "../config.js";
 import { ApiError, request } from "../core/http.js";
+import { sleep } from "../core/util.js";
 
 export interface ToolCall {
   callId: string;
@@ -48,7 +49,6 @@ interface StoredMessage {
 }
 
 const TERMINAL = new Set(["completed", "failed", "rejected", "incomplete", "cancelled"]);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Tool calls (with their results) from a stored message's output list. */
 export function readCalls(output: StoredMessage["output"]): ToolCall[] {
@@ -63,7 +63,13 @@ export function readCalls(output: StoredMessage["output"]): ToolCall[] {
     .filter((o) => o.type === "function_call")
     .map((o) => {
       const callId = String(o.call_id ?? o.id ?? "");
-      return { callId, name: String(o.name ?? ""), args: typeof o.arguments === "string" ? o.arguments : JSON.stringify(o.arguments ?? {}), status: String(o.status ?? ""), output: results.get(callId) };
+      return {
+        callId,
+        name: String(o.name ?? ""),
+        args: typeof o.arguments === "string" ? o.arguments : JSON.stringify(o.arguments ?? {}),
+        status: String(o.status ?? ""),
+        output: results.get(callId),
+      };
     });
 }
 
@@ -132,7 +138,15 @@ export class OpenWebUIClient {
     const userId = randomUUID();
     const messageId = randomUUID();
     const now = Math.floor(Date.now() / 1000);
-    const userMessage = { id: userId, role: "user", content: opts.text, parentId: opts.parentId ?? null, childrenIds: [messageId], timestamp: now, models: [model] };
+    const userMessage = {
+      id: userId,
+      role: "user",
+      content: opts.text,
+      parentId: opts.parentId ?? null,
+      childrenIds: [messageId],
+      timestamp: now,
+      models: [model],
+    };
     let chatId = opts.chatId;
     if (!chatId) {
       const created = await this.call<{ id: string }>("/api/v1/chats/new", {
@@ -147,7 +161,18 @@ export class OpenWebUIClient {
               currentId: messageId,
               messages: {
                 [userId]: { ...userMessage, parentId: null },
-                [messageId]: { id: messageId, role: "assistant", content: "", parentId: userId, childrenIds: [], model, modelName: model, modelIdx: 0, done: false, timestamp: now },
+                [messageId]: {
+                  id: messageId,
+                  role: "assistant",
+                  content: "",
+                  parentId: userId,
+                  childrenIds: [],
+                  model,
+                  modelName: model,
+                  modelIdx: 0,
+                  done: false,
+                  timestamp: now,
+                },
               },
             },
             messages: [{ role: "user", content: opts.text }],
@@ -203,7 +228,9 @@ export class OpenWebUIClient {
   }
 
   async message(chatId: string, messageId: string): Promise<TurnResult> {
-    const chat = await this.call<{ chat?: { history?: { messages?: Record<string, StoredMessage> } } }>(`/api/v1/chats/${encodeURIComponent(chatId)}`, { timeoutMs: 15_000 });
+    const chat = await this.call<{ chat?: { history?: { messages?: Record<string, StoredMessage> } } }>(`/api/v1/chats/${encodeURIComponent(chatId)}`, {
+      timeoutMs: 15_000,
+    });
     const m = chat.chat?.history?.messages?.[messageId];
     if (!m) return { chatId, messageId, text: "", done: false, calls: [] };
     const calls = readCalls(m.output);
@@ -283,7 +310,9 @@ export class OpenWebUIClient {
       await this.call("/api/v1/configs/tool_servers/verify", { method: "POST", body: conn, timeoutMs: 30_000 });
       return true;
     } catch (err) {
-      return err instanceof ApiError && err.body && typeof err.body === "object" && "detail" in err.body ? String((err.body as { detail: unknown }).detail) : (err as Error).message;
+      return err instanceof ApiError && err.body && typeof err.body === "object" && "detail" in err.body
+        ? String((err.body as { detail: unknown }).detail)
+        : (err as Error).message;
     }
   }
 

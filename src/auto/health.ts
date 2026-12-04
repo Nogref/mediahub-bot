@@ -14,7 +14,8 @@ import type { Config } from "../config.js";
 import type { Store } from "../core/db.js";
 import { request } from "../core/http.js";
 import { log } from "../core/logger.js";
-import { gb, type ArrApp, type Json } from "./arr.js";
+import { sizeLabel as gb } from "../core/util.js";
+import type { ArrApp, Json } from "./arr.js";
 import type { Report } from "./runner.js";
 
 const STATE_KEY = "auto.health";
@@ -55,12 +56,18 @@ export function arrProblems(app: ArrApp, items: Json[]): Problem[] {
     .filter((h) => ["warning", "error"].includes(String(h.type ?? "").toLowerCase()))
     .map((h) => {
       const source = String(h.source ?? "");
-      const heal = /Indexer/i.test(source) && !/NoIndexer|IndexerJackett|IndexerRssCheck|IndexerSearchCheck/i.test(source)
-        ? ({ app, what: "indexers" } as const)
-        : /DownloadClient/i.test(source) && !/NoDownloadClient/i.test(source)
-          ? ({ app, what: "downloadClients" } as const)
-          : undefined;
-      return { key: `${app.key}:${source}:${String(h.message ?? "").slice(0, 80)}`, level: String(h.type).toLowerCase() === "error" ? "error" : "warn", text: `${app.name}: ${h.message ?? source}`, heal } as Problem;
+      const heal =
+        /Indexer/i.test(source) && !/NoIndexer|IndexerJackett|IndexerRssCheck|IndexerSearchCheck/i.test(source)
+          ? ({ app, what: "indexers" } as const)
+          : /DownloadClient/i.test(source) && !/NoDownloadClient/i.test(source)
+            ? ({ app, what: "downloadClients" } as const)
+            : undefined;
+      return {
+        key: `${app.key}:${source}:${String(h.message ?? "").slice(0, 80)}`,
+        level: String(h.type).toLowerCase() === "error" ? "error" : "warn",
+        text: `${app.name}: ${h.message ?? source}`,
+        heal,
+      } as Problem;
     });
 }
 
@@ -77,7 +84,11 @@ export function diskProblems(disks: Json[], minGb: number): Problem[] {
     const pct = (free / total) * 100;
     const low = (minGb > 0 && free < minGb * 1024 ** 3) || pct < 5;
     if (!low) continue;
-    out.push({ key: `disk:${path}`, level: pct < 2 || free < 5 * 1024 ** 3 ? "error" : "warn", text: `Disk ${path} is nearly full: ${gb(free)} free of ${gb(total)} (${pct.toFixed(1)}%).` });
+    out.push({
+      key: `disk:${path}`,
+      level: pct < 2 || free < 5 * 1024 ** 3 ? "error" : "warn",
+      text: `Disk ${path} is nearly full: ${gb(free)} free of ${gb(total)} (${pct.toFixed(1)}%).`,
+    });
   }
   return out;
 }
@@ -105,12 +116,19 @@ export class HealthWatch {
     const plex = this.d.plex;
     if (plex) {
       try {
-        const res = await request<Json>("Plex", `${plex.url}/myplex/account`, { headers: { "X-Plex-Token": plex.token, Accept: "application/json" }, timeoutMs: 8000 });
+        const res = await request<Json>("Plex", `${plex.url}/myplex/account`, {
+          headers: { "X-Plex-Token": plex.token, Accept: "application/json" },
+          timeoutMs: 8000,
+        });
         const a = res.MyPlex ?? res;
         const state = String(a.mappingState ?? "");
         if (state === "mapped") st.plexMapped = true;
         else if (st.plexMapped && state) {
-          out.push({ key: "plex:remote", level: "warn", text: `Plex remote access is down (${a.mappingError || state}). People outside your home can't stream until it's back.` });
+          out.push({
+            key: "plex:remote",
+            level: "warn",
+            text: `Plex remote access is down (${a.mappingError || state}). People outside your home can't stream until it's back.`,
+          });
         }
       } catch (err) {
         log.debug(`auto: couldn't read Plex's remote access state: ${(err as Error).message}`);

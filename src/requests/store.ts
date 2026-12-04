@@ -67,12 +67,16 @@ export class RequestTrackerStore {
   save(t: RqTracker): void {
     t.updatedAt = Date.now();
     this.store.sql
-      .prepare("INSERT INTO request_trackers (request_id, state, data) VALUES (?, ?, ?) ON CONFLICT(request_id) DO UPDATE SET state = excluded.state, data = excluded.data")
+      .prepare(
+        "INSERT INTO request_trackers (request_id, state, data) VALUES (?, ?, ?) ON CONFLICT(request_id) DO UPDATE SET state = excluded.state, data = excluded.data",
+      )
       .run(t.requestId, t.state, JSON.stringify(t));
   }
 
   active(): RqTracker[] {
     const marks = RQ_FINAL.map(() => "?").join(", ");
-    return (this.store.sql.prepare(`SELECT data FROM request_trackers WHERE state NOT IN (${marks})`).all(...RQ_FINAL) as Array<{ data: string }>).map((r) => JSON.parse(r.data));
+    return (this.store.sql.prepare(`SELECT data FROM request_trackers WHERE state NOT IN (${marks})`).all(...RQ_FINAL) as Array<{ data: string }>).map((r) =>
+      JSON.parse(r.data),
+    );
   }
 }

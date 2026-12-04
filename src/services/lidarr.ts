@@ -112,7 +112,9 @@ export class LidarrClient {
   }
 
   /** Active downloads for these albums. */
-  queueFor(albumIds: number[]): Promise<Array<{ albumId?: number; size: number; sizeleft: number; status?: string; estimatedCompletionTime?: string; trackedDownloadState?: string }>> {
+  queueFor(
+    albumIds: number[],
+  ): Promise<Array<{ albumId?: number; size: number; sizeleft: number; status?: string; estimatedCompletionTime?: string; trackedDownloadState?: string }>> {
     if (!albumIds.length) return Promise.resolve([]);
     const qs = albumIds.map((id) => `albumIds=${id}`).join("&");
     return request(this.name, `${this.cfg.url}/api/v1/queue/details?${qs}&includeAlbum=false`, { headers: { "X-Api-Key": this.cfg.apiKey } });
@@ -144,7 +146,9 @@ export class LidarrClient {
     const root = wantedRoot ? roots.find((r) => r.path.replace(/\/+$/, "") === wantedRoot) : roots[0];
     if (!root) {
       throw new Error(
-        wantedRoot ? `LIDARR_ROOT_FOLDER "${wantedRoot}" isn't a root folder in Lidarr (have: ${roots.map((r) => r.path).join(", ")})` : "Lidarr has no root folder configured",
+        wantedRoot
+          ? `LIDARR_ROOT_FOLDER "${wantedRoot}" isn't a root folder in Lidarr (have: ${roots.map((r) => r.path).join(", ")})`
+          : "Lidarr has no root folder configured",
       );
     }
     this.defaults = {

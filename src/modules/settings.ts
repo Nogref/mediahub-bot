@@ -86,7 +86,9 @@ export const settings: ModuleFactory = ({ cfg, store, client, roles, bus }) => {
     }
     if (changes.length) bus.emit("settings-changed");
     await i.reply({
-      content: changes.length ? `✅ Saved:\n${changes.map((c) => `• ${c}`).join("\n")}\nThe welcome post and Plezy guide update themselves.` : "Nothing changed.",
+      content: changes.length
+        ? `✅ Saved:\n${changes.map((c) => `• ${c}`).join("\n")}\nThe welcome post and Plezy guide update themselves.`
+        : "Nothing changed.",
       flags: MessageFlags.Ephemeral,
     });
   }
@@ -103,11 +105,25 @@ export const settings: ModuleFactory = ({ cfg, store, client, roles, bus }) => {
         { name: "Channels", value: CHANNELS.map((c) => `${c.label}: ${cfg.channels[c.key] ? `<#${cfg.channels[c.key]}>` : "*not set*"}`).join("\n") },
         { name: "Links", value: LINKS.map((l) => `${l.label}: ${cfg.links[l.key] ?? "*not set*"}`).join("\n") },
         { name: "Posts and boards", value: live.join("\n") },
-        { name: "Ping roles", value: OPT_CATEGORIES.map((c) => `${c.emoji} ${c.name}: ${roles.get(c.key) ? `<@&${roles.get(c.key)}>` : "*not created yet*"}`).join("\n") },
-        { name: "Announcements", value: announcementsOn(store) ? "📣 On: new movies, shows and albums are posted publicly" : "🔕 Off: requests are DMed only (`/setup announcements`)" },
-        { name: "Commands-only channels", value: Object.keys(commandsOnlyChannels(store)).map((id) => `<#${id}>`).join(", ") || "*none* (`/setup commands-only`)" },
+        {
+          name: "Ping roles",
+          value: OPT_CATEGORIES.map((c) => `${c.emoji} ${c.name}: ${roles.get(c.key) ? `<@&${roles.get(c.key)}>` : "*not created yet*"}`).join("\n"),
+        },
+        {
+          name: "Announcements",
+          value: announcementsOn(store) ? "📣 On: new movies, shows and albums are posted publicly" : "🔕 Off: requests are DMed only (`/setup announcements`)",
+        },
+        {
+          name: "Commands-only channels",
+          value:
+            Object.keys(commandsOnlyChannels(store))
+              .map((id) => `<#${id}>`)
+              .join(", ") || "*none* (`/setup commands-only`)",
+        },
       )
-      .setFooter({ text: "Change with /setup channels, /setup links, /setup welcome, /setup plezy, /setup stats, /setup help, /setup commands-only, /setup announcements" });
+      .setFooter({
+        text: "Change with /setup channels, /setup links, /setup welcome, /setup plezy, /setup stats, /setup help, /setup commands-only, /setup announcements",
+      });
     await i.reply({ embeds: [e], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
   }
 

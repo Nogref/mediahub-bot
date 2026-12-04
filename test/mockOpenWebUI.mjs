@@ -54,7 +54,8 @@ export async function startOpenWebUI() {
     const call = (name, args, result, status = "completed") => {
       const callId = `call_${randomUUID().slice(0, 6)}`;
       out.push({ type: "function_call", call_id: callId, name: `${tools[0]}_${name}`, arguments: JSON.stringify(args), status });
-      if (status === "completed") out.push({ type: "function_call_output", call_id: callId, output: [{ type: "input_text", text: JSON.stringify(result) }], status: "completed" });
+      if (status === "completed")
+        out.push({ type: "function_call_output", call_id: callId, output: [{ type: "input_text", text: JSON.stringify(result) }], status: "completed" });
       return callId;
     };
     const bot = state.toolServers.find((c) => toolIds.includes(`server:mcp:${c.info?.id}`));
@@ -132,7 +133,9 @@ export async function startOpenWebUI() {
     if (p === "/api/models") return send(200, { data: [{ id: "gpt-oss:120b" }, { id: "plex-assistant" }] });
     if (p === "/api/v1/models/model") {
       const id = url.searchParams.get("id");
-      return state.modelTools[id] ? send(200, { id, meta: { toolIds: state.modelTools[id] } }) : send(404, { detail: "We could not find what you're looking for :/" });
+      return state.modelTools[id]
+        ? send(200, { id, meta: { toolIds: state.modelTools[id] } })
+        : send(404, { detail: "We could not find what you're looking for :/" });
     }
     if (p === "/api/v1/chats/new" && req.method === "POST") {
       const id = randomUUID();
@@ -173,7 +176,12 @@ export async function startOpenWebUI() {
         msg.content = "Deleted it.";
       } else {
         fc.status = "rejected";
-        msg.output.push({ type: "function_call_output", call_id: fc.call_id, output: [{ type: "input_text", text: "Error: tool call rejected by user." }], status: "rejected" });
+        msg.output.push({
+          type: "function_call_output",
+          call_id: fc.call_id,
+          output: [{ type: "input_text", text: "Error: tool call rejected by user." }],
+          status: "rejected",
+        });
         msg.content = "Okay, I left it alone.";
       }
       msg.done = true;
@@ -208,7 +216,19 @@ export async function startOpenWebUI() {
     state,
     url: `http://127.0.0.1:${server.address().port}`,
     reset() {
-      Object.assign(state, { chats: new Map(), calls: [], completions: [], approvals: false, down: false, delayMs: 0, stops: [], modelTools: {}, toolServers: [], mcpCalls: [], users: USERS() });
+      Object.assign(state, {
+        chats: new Map(),
+        calls: [],
+        completions: [],
+        approvals: false,
+        down: false,
+        delayMs: 0,
+        stops: [],
+        modelTools: {},
+        toolServers: [],
+        mcpCalls: [],
+        users: USERS(),
+      });
     },
     close: () => new Promise((r) => server.close(r)),
   };

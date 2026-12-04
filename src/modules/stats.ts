@@ -11,6 +11,7 @@ import { log } from "../core/logger.js";
 import type { AppContext, ModuleFactory } from "../core/module.js";
 import { PlexType } from "../services/plex.js";
 import { SETUP } from "./settings.js";
+import { repeat } from "../core/util.js";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 type Field = { name: string; value: string };
@@ -67,7 +68,7 @@ export async function collectStats({ services, store }: Pick<AppContext, "servic
 export const stats: ModuleFactory = (ctx) => {
   const { cfg, store, client } = ctx;
   const board = new LiveMessage(client, store, "stats");
-  let timer: NodeJS.Timeout | undefined;
+  let stopRefresh: (() => void) | undefined;
 
   const boardEmbed = (fields: Field[], changedAt: number) =>
     new EmbedBuilder()
@@ -97,7 +98,11 @@ export const stats: ModuleFactory = (ctx) => {
         description: "How big the library is, and other fun numbers",
         execute: async (i) => {
           await i.deferReply({ flags: MessageFlags.Ephemeral });
-          const embed = new EmbedBuilder().setColor(Colors.info).setTitle("📊 Server stats").addFields(await collectStats(ctx)).setTimestamp(new Date());
+          const embed = new EmbedBuilder()
+            .setColor(Colors.info)
+            .setTitle("📊 Server stats")
+            .addFields(await collectStats(ctx))
+            .setTimestamp(new Date());
           await i.editReply({ embeds: [embed] });
         },
       },
@@ -107,26 +112,31 @@ export const stats: ModuleFactory = (ctx) => {
         ...SETUP,
         name: "stats",
         description: "Post an always-up-to-date stats board in a channel, or move it",
-        build: (b) => b.addChannelOption((o) => o.setName("channel").setDescription("Where it lives").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true)),
+        build: (b) =>
+          b.addChannelOption((o) =>
+            o.setName("channel").setDescription("Where it lives").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true),
+          ),
         execute: async (i) => {
           const channel = i.options.getChannel("channel", true);
           await i.deferReply({ flags: MessageFlags.Ephemeral });
           const fields = await collectStats(ctx);
           const msg = await board.place(channel.id, { embeds: [boardEmbed(fields, Date.now())] });
           store.kvSet("stats.sig", { sig: JSON.stringify(fields), at: Date.now() });
-          await i.editReply(`📊 Stats board posted in <#${msg.channelId}>. It refreshes every ${cfg.stats.refreshMinutes} minutes and only edits when a number changes.`);
+          await i.editReply(
+            `📊 Stats board posted in <#${msg.channelId}>. It refreshes every ${cfg.stats.refreshMinutes} minutes and only edits when a number changes.`,
+          );
         },
       },
     ],
     start: () => {
       // Other modules (or tests) can ask for an immediate re-check.
       ctx.bus.on("stats-refresh", () => void refreshBoard().catch((err) => log.warn(`stats: board refresh failed: ${(err as Error).message}`)));
-      timer = setInterval(() => void refreshBoard().catch((err) => log.warn(`stats: board refresh failed: ${(err as Error).message}`)), cfg.stats.refreshMinutes * 60_000);
+      stopRefresh = repeat("stats: board refresh", cfg.stats.refreshMinutes * 60_000, refreshBoard);
       // Catch up shortly after a restart.
       setTimeout(() => void refreshBoard().catch(() => undefined), 20_000).unref();
     },
     stop: () => {
-      if (timer) clearInterval(timer);
+      stopRefresh?.();
     },
   };
 };

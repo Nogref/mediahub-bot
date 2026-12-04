@@ -27,8 +27,8 @@ import {
   type TextChannel,
   type ThreadChannel,
 } from "discord.js";
-import type { Config } from "../config.js";
-import { DiscordCodes, discordErrorCode, truncate } from "../core/discord.js";
+import { type Config, logChannelOf } from "../config.js";
+import { DiscordCodes, discordErrorCode, sendableChannel, truncate } from "../core/discord.js";
 import { log } from "../core/logger.js";
 import type { BotModule, ModuleFactory } from "../core/module.js";
 import type { HelpLine } from "../core/registry.js";
@@ -37,7 +37,8 @@ import { requestLabel } from "../requests/render.js";
 import { OpenWebUIClient, type TurnResult } from "../services/openwebui.js";
 import { AiHelper, BOT_TOOLS_ID, type Conversation, type Outlet } from "../ai/helper.js";
 import { BotTools, botToolsKey } from "../ai/botTools.js";
-import { arrTools, textOf, toolFailure } from "../ai/arrTools.js";
+import { arrTools } from "../ai/arrTools.js";
+import { textOf, toolFailure } from "../ai/tools.js";
 import { playbackTools } from "../ai/playback.js";
 import { LibraryIndex } from "../ai/library.js";
 import { WebLinks } from "../ai/webLinks.js";
@@ -54,6 +55,7 @@ import type { Reply } from "../ai/format.js";
 import { fixQueueText, parseFix, type Asker } from "../ai/prompt.js";
 import { websiteGuild } from "../ai/webMember.js";
 import { getOutbox } from "../notify/outbox.js";
+import { repeat } from "../core/util.js";
 
 const SWEEP_MS = 60_000;
 const NO_PINGS = { parse: [] as const };
@@ -97,7 +99,9 @@ function channelOutlet(channel: SendableChannels, ping?: string): Outlet {
       await status?.delete().catch(() => undefined);
       for (const [k, r] of replies.entries()) {
         const content = k === 0 && ping ? `${mention(ping)} ${r.content}` : r.content;
-        await channel.send({ content, components: r.components ?? [], allowedMentions: k === 0 && ping ? { users: [ping] } : NO_PINGS }).catch((err) => log.warn(`ai: couldn't post an answer: ${(err as Error).message}`));
+        await channel
+          .send({ content, components: r.components ?? [], allowedMentions: k === 0 && ping ? { users: [ping] } : NO_PINGS })
+          .catch((err) => log.warn(`ai: couldn't post an answer: ${(err as Error).message}`));
       }
     },
   };
@@ -156,7 +160,7 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
     const standIn = cfg.discordToken ? undefined : websiteGuild(cfg.guildId, cfg.serverName ?? "MediaHub");
     const guild = () => client.guilds.cache.get(cfg.guildId) ?? standIn;
     const hinted = new Set<string>();
-    let sweeper: NodeJS.Timeout | undefined;
+    let stopSweeper: (() => void) | undefined;
     let canReadThreads = true;
     let modelTools: string[] = [];
     let modelToolsAt = 0;
@@ -180,7 +184,10 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
         const p = links.person(id.slice(WEB_PREFIX.length));
         return p && { name: p.name, email: p.email };
       }
-      const linked = links.forDiscord(id).map((l) => links.person(l.owuiId)).find((p) => p?.email);
+      const linked = links
+        .forDiscord(id)
+        .map((l) => links.person(l.owuiId))
+        .find((p) => p?.email);
       const name = guild()?.members.cache.get(id)?.displayName;
       return { name, email: linked?.email };
     });
@@ -188,13 +195,20 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
     setWebNames((id) => links.person(id.slice(WEB_PREFIX.length))?.name);
     const extra = [
       ...arrTools({
-      seerr: services.seerr,
-      library,
-      plex: services.plex,
-      radarr: adapters.radarr?.api,
-      sonarr: adapters.sonarr?.api,
-      store,
-      name: async (id) => (isWebUser(id) ? (links.person(id.slice(WEB_PREFIX.length))?.name ?? "a website user") : ((await guild()?.members.fetch(id).catch(() => null))?.displayName ?? "a member")),
+        seerr: services.seerr,
+        library,
+        plex: services.plex,
+        radarr: adapters.radarr?.api,
+        sonarr: adapters.sonarr?.api,
+        store,
+        name: async (id) =>
+          isWebUser(id)
+            ? (links.person(id.slice(WEB_PREFIX.length))?.name ?? "a website user")
+            : ((
+                await guild()
+                  ?.members.fetch(id)
+                  .catch(() => null)
+              )?.displayName ?? "a member"),
       }),
       // "Why is it buffering?": their stream, from Tautulli (or Plex itself).
       ...playbackTools({
@@ -205,7 +219,9 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
             const p = links.person(id.slice(WEB_PREFIX.length));
             return { name: p?.name, email: p?.email };
           }
-          const member = await guild()?.members.fetch(id).catch(() => null);
+          const member = await guild()
+            ?.members.fetch(id)
+            .catch(() => null);
           return { plexUsername: rstore.link(id)?.plexUsername, name: member?.displayName };
         },
       }),
@@ -222,12 +238,12 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       },
       names: (text) =>
         text
-          .replace(/<@!?(\d+)>/g, (m, id: string) => {
+          .replace(/<@!?(\d+)>/g, (_m, id: string) => {
             const mem = guild()?.members.cache.get(id);
             return mem ? `@${mem.displayName}` : id === client.user?.id ? `@${client.user.username}` : "@member";
           })
-          .replace(/<@&(\d+)>/g, (m, id: string) => `@${guild()?.roles.cache.get(id)?.name ?? "role"}`)
-          .replace(/<#(\d+)>/g, (m, id: string) => {
+          .replace(/<@&(\d+)>/g, (_m, id: string) => `@${guild()?.roles.cache.get(id)?.name ?? "role"}`)
+          .replace(/<#(\d+)>/g, (_m, id: string) => {
             const ch = guild()?.channels.cache.get(id) as { name?: string } | undefined;
             return `#${ch?.name ?? "channel"}`;
           }),
@@ -265,7 +281,9 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
 
     function limitNote(userId: string, admin: boolean): string | undefined {
       const wait = helper.limited(userId, admin);
-      return wait ? `🙏 You've asked me a lot this hour. Try again in ${wait} minute${wait === 1 ? "" : "s"}, or use the commands meanwhile (\`/help\`).` : undefined;
+      return wait
+        ? `🙏 You've asked me a lot this hour. Try again in ${wait} minute${wait === 1 ? "" : "s"}, or use the commands meanwhile (\`/help\`).`
+        : undefined;
     }
 
     // ---- requests the AI made → trackers ------------------------------------
@@ -280,7 +298,14 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       // Only the request tools' own arguments and results: search results list lots of IDs.
       const made = r.calls.filter((x) => x.status === "completed" && /request/i.test(x.name) && !x.name.startsWith(`${BOT_TOOLS_ID}_`));
       if (!made.length) return;
-      const numbers = new Set((made.map((x) => `${x.args} ${x.output ?? ""}`).join(" ").match(/\d+/g) ?? []).map(Number));
+      const numbers = new Set(
+        (
+          made
+            .map((x) => `${x.args} ${x.output ?? ""}`)
+            .join(" ")
+            .match(/\d+/g) ?? []
+        ).map(Number),
+      );
       for (const req of await seerr.recentRequests(20)) {
         const created = req.createdAt ? Date.parse(req.createdAt) : 0;
         if (created < started - 120_000) continue;
@@ -295,9 +320,15 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       ? async (r, t) => {
           await refreshModelTools().catch(() => undefined);
           const days = Math.max(1, Math.round((Date.now() - r.createdAt) / 86_400_000));
-          const missing = r.kind === "tv" && t.seasons?.length ? t.seasons.filter((s) => s.aired > s.onPlex).map((s) => `season ${s.season}: ${s.aired - s.onPlex} episode(s) missing`).join(", ") : undefined;
+          const missing =
+            r.kind === "tv" && t.seasons?.length
+              ? t.seasons
+                  .filter((s) => s.aired > s.onPlex)
+                  .map((s) => `season ${s.season}: ${s.aired - s.onPlex} episode(s) missing`)
+                  .join(", ")
+              : undefined;
           const { asker } = await whoIs(r.discordUserId);
-          const logChannelId = cfg.channels.redownloadLog ?? cfg.channels.admin;
+          const logChannelId = logChannelOf(cfg);
           return helper.fix(
             {
               label: requestLabel(r),
@@ -313,10 +344,10 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
               days,
             },
             { requestId: r.id, userId: r.discordUserId, name: asker.name, logChannelId },
-            async (conv, replies) => {
-              const ch = logChannelId ? await client.channels.fetch(logChannelId).catch(() => null) : null;
-              if (!ch?.isSendable()) return;
-              await channelOutlet(ch as SendableChannels).reply([{ content: `🔧 Trying to unstick **${requestLabel(r)}** for ${mention(r.discordUserId)}:` }, ...replies]);
+            async (_conv, replies) => {
+              const ch = await sendableChannel(client, logChannelId);
+              if (!ch) return;
+              await channelOutlet(ch).reply([{ content: `🔧 Trying to unstick **${requestLabel(r)}** for ${mention(r.discordUserId)}:` }, ...replies]);
             },
           );
         }
@@ -328,14 +359,14 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       ai.stallFixes && cfg.auto.aiFallback
         ? async (q) => {
             await refreshModelTools().catch(() => undefined);
-            const logChannelId = cfg.channels.redownloadLog ?? cfg.channels.admin;
+            const logChannelId = logChannelOf(cfg);
             return helper.fix(
               { label: q.label, text: fixQueueText(q, Boolean(ai.botToolsUrl)) },
               { key: `fixq:${q.app}:${q.release}`.slice(0, 200), userId: client.user?.id ?? "bot", name: "the queue doctor", logChannelId },
-              async (conv, replies) => {
-                const ch = logChannelId && cfg.discordToken ? await client.channels.fetch(logChannelId).catch(() => null) : null;
-                if (!ch?.isSendable()) return;
-                await channelOutlet(ch as SendableChannels).reply([{ content: `🔧 The queue doctor asked me about **${q.label}**:` }, ...replies]);
+              async (_conv, replies) => {
+                const ch = await sendableChannel(client, logChannelId);
+                if (!ch) return;
+                await channelOutlet(ch).reply([{ content: `🔧 The queue doctor asked me about **${q.label}**:` }, ...replies]);
               },
             );
           }
@@ -363,7 +394,13 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
     }
 
     async function onDM(msg: Message, text: string) {
-      if (!text) return void (await msg.reply({ content: "👋 Hi! Ask me anything about the server in plain words, like \"can you add Dune?\" or \"why is my show not here yet?\"", allowedMentions: NO_PINGS }).catch(() => undefined));
+      if (!text)
+        return void (await msg
+          .reply({
+            content: '👋 Hi! Ask me anything about the server in plain words, like "can you add Dune?" or "why is my show not here yet?"',
+            allowedMentions: NO_PINGS,
+          })
+          .catch(() => undefined));
       await converse(`dm:${msg.author.id}`, "dm", msg.author.id, text, channelOutlet(msg.channel as SendableChannels), msg.channelId);
     }
 
@@ -397,7 +434,9 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
           });
           await thread.members.add(msg.author.id);
         } catch (err) {
-          log.warn(`ai: couldn't open a private thread in #${base.name} (needs Create Private Threads and Send Messages in Threads): ${(err as Error).message}`);
+          log.warn(
+            `ai: couldn't open a private thread in #${base.name} (needs Create Private Threads and Send Messages in Threads): ${(err as Error).message}`,
+          );
           await thread?.delete().catch(() => undefined);
           thread = undefined;
         }
@@ -418,7 +457,8 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       await thread.send({ content: `💬 **${asker.name}** asked:\n>>> ${ask}`, allowedMentions: NO_PINGS });
       // Move it: the question shouldn't sit in the open channel.
       await msg.delete().catch((err) => {
-        if (discordErrorCode(err) !== DiscordCodes.UnknownMessage) log.info(`ai: couldn't remove the original message (needs Manage Messages there): ${(err as Error).message}`);
+        if (discordErrorCode(err) !== DiscordCodes.UnknownMessage)
+          log.info(`ai: couldn't remove the original message (needs Manage Messages there): ${(err as Error).message}`);
       });
       await converse(`thread:${thread.id}`, "thread", msg.author.id, ask, channelOutlet(thread as SendableChannels, msg.author.id), thread.id);
     }
@@ -451,16 +491,30 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       const c = helper.byId(id ?? "");
       if (!c) return void (await i.reply({ content: "That conversation has ended. Ask me again to start a new one.", flags: MessageFlags.Ephemeral }));
       // In a server the interaction says who's an admin; in DMs, look them up.
-      const admin = i.inGuild() ? ctx.access.isAdmin(i) : memberIsAdmin(await guild()?.members.fetch(i.user.id).catch(() => null), cfg);
+      const admin = i.inGuild()
+        ? ctx.access.isAdmin(i)
+        : memberIsAdmin(
+            await guild()
+              ?.members.fetch(i.user.id)
+              .catch(() => null),
+            cfg,
+          );
       const allowed = c.where === "fix" ? admin : i.user.id === c.ownerId || admin;
-      if (!allowed) return void (await i.reply({ content: c.where === "fix" ? "Only admins can decide this." : "That's someone else's conversation.", flags: MessageFlags.Ephemeral }));
+      if (!allowed)
+        return void (await i.reply({
+          content: c.where === "fix" ? "Only admins can decide this." : "That's someone else's conversation.",
+          flags: MessageFlags.Ephemeral,
+        }));
 
       const ephemeral = i.message.flags.has(MessageFlags.Ephemeral);
       const said = action === "yes" ? "Yes, go ahead." : action === "no" ? "No, don't." : action === "approve" ? "✅ Go ahead" : "✖️ Don't";
       // Keep their question visible, drop the buttons, and note the choice.
       const who = i.user.id === c.ownerId ? "You" : ((i.member as GuildMember | null)?.displayName ?? i.user.globalName ?? i.user.username ?? "An admin");
       await i.update({ content: `${i.message.content}\n-# ${who} chose: ${said}`, components: [] });
-      const out = ephemeral || !i.channel?.isSendable() ? interactionOutlet(i, "followup") : channelOutlet(i.channel as SendableChannels, c.where === "thread" ? c.ownerId : undefined);
+      const out =
+        ephemeral || !i.channel?.isSendable()
+          ? interactionOutlet(i, "followup")
+          : channelOutlet(i.channel as SendableChannels, c.where === "thread" ? c.ownerId : undefined);
 
       if (action === "yes" || action === "no") return helper.ask(c, said, out);
       const r = await helper.resolve(c, action === "approve", out);
@@ -503,8 +557,14 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       try {
         const what = await owui.registerToolServer({ id: BOT_TOOLS_ID, name: "MediaHub bot", url: `${ai.botToolsUrl}/mcp`, key: toolsKey });
         const check = await owui.verifyToolServer(BOT_TOOLS_ID).catch((err: Error) => err.message);
-        if (check === true) log.info(`ai: the bot's commands are ${what === "unchanged" ? "" : `${what} `}in Open WebUI as "${BOT_TOOLS_ID}" and it can reach them at ${ai.botToolsUrl}/mcp`);
-        else log.warn(`ai: the bot's commands are ${what} in Open WebUI, but Open WebUI couldn't reach ${ai.botToolsUrl}/mcp (${check}). AI_BOT_TOOLS_URL must be the address Open WebUI uses to reach this container, e.g. http://mediahub-bot:8787.`);
+        if (check === true)
+          log.info(
+            `ai: the bot's commands are ${what === "unchanged" ? "" : `${what} `}in Open WebUI as "${BOT_TOOLS_ID}" and it can reach them at ${ai.botToolsUrl}/mcp`,
+          );
+        else
+          log.warn(
+            `ai: the bot's commands are ${what} in Open WebUI, but Open WebUI couldn't reach ${ai.botToolsUrl}/mcp (${check}). AI_BOT_TOOLS_URL must be the address Open WebUI uses to reach this container, e.g. http://mediahub-bot:8787.`,
+          );
       } catch (err) {
         log.warn(
           `ai: couldn't add the bot's commands to Open WebUI (${(err as Error).message}). The API key needs an admin account, or add it by hand: Admin Settings → Integrations → +, ` +
@@ -518,7 +578,9 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
         const version = await owui.version();
         const models = await owui.models();
         if (!models.includes(ai.model)) {
-          log.warn(`ai: Open WebUI ${version ?? ""} is up, but model "${ai.model}" isn't one this API key can use. Available (${models.length}): ${models.slice(0, 60).join(", ") || "none"}. Set OPENWEBUI_MODEL to one of those (just the ID). A model made in Workspace → Models also has to be switched on, and shared with the API key's account if someone else made it.`);
+          log.warn(
+            `ai: Open WebUI ${version ?? ""} is up, but model "${ai.model}" isn't one this API key can use. Available (${models.length}): ${models.slice(0, 60).join(", ") || "none"}. Set OPENWEBUI_MODEL to one of those (just the ID). A model made in Workspace → Models also has to be switched on, and shared with the API key's account if someone else made it.`,
+          );
           return;
         }
         await refreshModelTools(true);
@@ -530,8 +592,12 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
             `members get: ${list(member)}${ai.memberTools.length ? "" : " (the model's)"}; admins get: ${list(admin)}${ai.adminTools.length ? "" : modelTools.length ? " (the model's)" : ""}`,
         );
         await registerBotTools();
-        if (!member.length) log.warn(`ai: members have no tools, so the AI can only chat. Attach tools to ${ai.model} in Open WebUI (Workspace → Models), or set AI_MEMBER_TOOL_IDS.`);
-        else if (!ai.memberTools.length && modelTools.length) log.info("ai: members use the model's own tools. To give them safer copies than admins get, set AI_MEMBER_TOOL_IDS.");
+        if (!member.length)
+          log.warn(
+            `ai: members have no tools, so the AI can only chat. Attach tools to ${ai.model} in Open WebUI (Workspace → Models), or set AI_MEMBER_TOOL_IDS.`,
+          );
+        else if (!ai.memberTools.length && modelTools.length)
+          log.info("ai: members use the model's own tools. To give them safer copies than admins get, set AI_MEMBER_TOOL_IDS.");
       } catch (err) {
         log.warn(`ai: couldn't reach Open WebUI at ${ai.url}: ${(err as Error).message}. The helper will say it's offline until it can.`);
       }
@@ -550,7 +616,8 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       const [, action, kind, a, b] = i.customId.split(":");
       const tool = (name: string) => extra.find((t) => t.name === name);
       const admin = memberIsAdmin(i.member as GuildMember | null, cfg);
-      const run = async (name: string, args: Record<string, unknown>) => tool(name)!.run(args, { admin, convId: `tap:${i.user.id}`, userId: i.user.id, web: true });
+      const run = async (name: string, args: Record<string, unknown>) =>
+        tool(name)!.run(args, { admin, convId: `tap:${i.user.id}`, userId: i.user.id, web: true });
       const note = (content: string) => i.reply({ content, allowedMentions: { parse: [] } });
       try {
         if (action === "status" || action === "find") {
@@ -601,7 +668,10 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
         {
           name: "ask",
           description: "Ask me anything in plain words: requests, problems, how things work",
-          build: (b) => b.addStringOption((o) => o.setName("question").setDescription('e.g. "can you add Dune?" or "why is my show not here yet?"').setRequired(true).setMaxLength(1500)),
+          build: (b) =>
+            b.addStringOption((o) =>
+              o.setName("question").setDescription('e.g. "can you add Dune?" or "why is my show not here yet?"').setRequired(true).setMaxLength(1500),
+            ),
           execute: onAsk,
         },
       ],
@@ -611,7 +681,7 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       // The website, the tools and the Plex index don't need Discord.
       startCore: () => {
         void checkConnection();
-        sweeper = setInterval(() => void sweep().catch(() => undefined), SWEEP_MS);
+        stopSweeper = repeat("ai: tidying old conversations", SWEEP_MS, sweep);
         const gone = cards.prune();
         if (gone) log.info(`ai: cleared ${gone} old website card(s)`);
         // Read the Plex library once up front, so the first "do we have…?" is quick.
@@ -625,10 +695,13 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
       },
       start: () => {
         canReadThreads = ctx.client.options.intents.has("MessageContent");
-        if (!canReadThreads) log.warn("ai: the Message Content intent is off, so in private threads members need to @mention the bot on each message. Turn it on in the Discord Developer Portal → Bot → Privileged Gateway Intents.");
+        if (!canReadThreads)
+          log.warn(
+            "ai: the Message Content intent is off, so in private threads members need to @mention the bot on each message. Turn it on in the Discord Developer Portal → Bot → Privileged Gateway Intents.",
+          );
       },
       stop: () => {
-        if (sweeper) clearInterval(sweeper);
+        stopSweeper?.();
       },
     };
     return mod;

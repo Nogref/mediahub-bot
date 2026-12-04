@@ -192,19 +192,16 @@ export const posts: ModuleFactory = (ctx: AppContext) => {
     }
     const msg = await live[name].place(channel.id, payload(name));
     const hint = name === "welcome" ? "\nTip: pin it, and make the channel read-only for members." : "";
-    await i.editReply(`✅ ${LABELS[name][0].toUpperCase()}${LABELS[name].slice(1)} posted in <#${msg.channelId}>. Edit the text any time with \`/setup edit post:${name}\`.${hint}`);
+    await i.editReply(
+      `✅ ${LABELS[name][0].toUpperCase()}${LABELS[name].slice(1)} posted in <#${msg.channelId}>. Edit the text any time with \`/setup edit post:${name}\`.${hint}`,
+    );
   }
 
   async function openEditor(i: ChatInputCommandInteraction) {
     const name = i.options.getString("post", true) as PostName;
     const c = store.kvGet<PostContent>(`post.${name}.draft`) ?? content(name);
     const modal = new ModalBuilder().setCustomId(`post:${name}`).setTitle(`Edit the ${LABELS[name]}`);
-    const title = new TextInputBuilder()
-      .setCustomId("title")
-      .setLabel("Title")
-      .setStyle(TextInputStyle.Short)
-      .setMaxLength(256)
-      .setRequired(true);
+    const title = new TextInputBuilder().setCustomId("title").setLabel("Title").setStyle(TextInputStyle.Short).setMaxLength(256).setRequired(true);
     if (c.title) title.setValue(c.title.slice(0, 256));
     modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(title));
     for (let n = 0; n < MAX_SECTIONS; n++) {
@@ -267,7 +264,11 @@ export const posts: ModuleFactory = (ctx: AppContext) => {
   async function plezyPublic(i: ChatInputCommandInteraction) {
     const last = lastPublic.get(i.channelId) ?? 0;
     if (Date.now() - last < PUBLIC_COOLDOWN_MS) {
-      await i.reply({ ...payload("plezy"), flags: MessageFlags.Ephemeral, content: "It was posted here a moment ago (scroll up), so this copy is just for you:" });
+      await i.reply({
+        ...payload("plezy"),
+        flags: MessageFlags.Ephemeral,
+        content: "It was posted here a moment ago (scroll up), so this copy is just for you:",
+      });
       return;
     }
     lastPublic.set(i.channelId, Date.now());
@@ -294,14 +295,20 @@ export const posts: ModuleFactory = (ctx: AppContext) => {
         ...SETUP,
         name: "welcome",
         description: "Post the welcome post in a channel (e.g. #start-here), or move it",
-        build: (b) => b.addChannelOption((o) => o.setName("channel").setDescription("Where it lives").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true)),
+        build: (b) =>
+          b.addChannelOption((o) =>
+            o.setName("channel").setDescription("Where it lives").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true),
+          ),
         execute: (i) => place(i, "welcome"),
       },
       {
         ...SETUP,
         name: "plezy",
         description: "Post the Plezy guide in a channel, or move it",
-        build: (b) => b.addChannelOption((o) => o.setName("channel").setDescription("Where it lives").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true)),
+        build: (b) =>
+          b.addChannelOption((o) =>
+            o.setName("channel").setDescription("Where it lives").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true),
+          ),
         execute: (i) => place(i, "plezy"),
       },
       {

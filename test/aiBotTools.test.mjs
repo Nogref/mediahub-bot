@@ -57,15 +57,45 @@ async function setup({ arrApps = false } = {}) {
     seerr: { url: `${up.base}/seerr`, apiKey: "k", attributeUsers: false },
     plex: { url: `${up.base}/plex`, token: "pt", movieLibraries: [] },
     ...(arrApps ? { radarr: { url: `${arr.base}/radarr`, apiKey: "rk" }, sonarr: { url: `${arr.base}/sonarr`, apiKey: "rk" } } : {}),
-    ai: { url: owui.url, apiKey: "sk-test", model: "gpt-oss:120b", memberTools: [], adminTools: [], fixTools: [], timeoutSeconds: 5, maxParallel: 2, idleMinutes: 30, hourlyLimit: 0, stallFixes: true, botToolsUrl: "http://placeholder" },
+    ai: {
+      url: owui.url,
+      apiKey: "sk-test",
+      model: "gpt-oss:120b",
+      memberTools: [],
+      adminTools: [],
+      fixTools: [],
+      timeoutSeconds: 5,
+      maxParallel: 2,
+      idleMinutes: 30,
+      hourlyLimit: 0,
+      stallFixes: true,
+      botToolsUrl: "http://placeholder",
+    },
   });
   const store = new Store(cfg.dataDir);
   const d = fakeDiscord();
   const access = new Access(cfg);
   const roles = new RoleDirectory(store, cfg);
-  const ctx = { cfg, store, client: d.client, services: buildServices(cfg), notifier: new Notifier(d.client, store, cfg, roles), roles, access, bus: new EventEmitter(), hooks: {} };
+  const ctx = {
+    cfg,
+    store,
+    client: d.client,
+    services: buildServices(cfg),
+    notifier: new Notifier(d.client, store, cfg, roles),
+    roles,
+    access,
+    bus: new EventEmitter(),
+    hooks: {},
+  };
   let registry;
-  const modules = [mediaRequests, requestTracker, aiHelperModule(() => registry?.help ?? [], () => registry)].map((f) => f(ctx));
+  const modules = [
+    mediaRequests,
+    requestTracker,
+    aiHelperModule(
+      () => registry?.help ?? [],
+      () => registry,
+    ),
+  ].map((f) => f(ctx));
   registry = new Registry(modules, cfg, access);
   const server = startServer(0, modules, d.client);
   servers.push(server);
@@ -125,8 +155,22 @@ test("/mcp needs the key, answers JSON-RPC, and turns down the newer protocol's 
   assert.equal((await fetch(`${env.cfg.ai.botToolsUrl}/mcp`)).status, 405);
   const list = await (await rpc(env, [{ jsonrpc: "2.0", id: 3, method: "tools/list" }])).json();
   const names = list[0].result.tools.map((t) => t.name);
-  assert.deepEqual(names, ["request_movie", "request_series", "request_collection", "press_button", "suggest_values", "find_title", "library_search", "what_to_watch", "recently_added", "title_status", "playback_check"]);
-  const call = await (await rpc(env, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "requests", arguments: {} } }, { "x-chat-id": "not-ours" })).json();
+  assert.deepEqual(names, [
+    "request_movie",
+    "request_series",
+    "request_collection",
+    "press_button",
+    "suggest_values",
+    "find_title",
+    "library_search",
+    "what_to_watch",
+    "recently_added",
+    "title_status",
+    "playback_check",
+  ]);
+  const call = await (
+    await rpc(env, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "requests", arguments: {} } }, { "x-chat-id": "not-ours" })
+  ).json();
   assert.equal(call.result.isError, true);
   assert.match(call.result.content[0].text, /only work in a chat it knows/);
 });
@@ -140,15 +184,26 @@ test("DM: asking to request a show runs the real /request and turns its card int
   assert.equal(shown.length, 2, "one card (results, then the tracker) and one short line: no duplicate tracker DM");
   assert.equal(shown[0].content, "✅ Requested! This card keeps you posted until it's ready.");
   assert.match(json(shown[0].embeds[0]).title, /📺/);
-  assert.deepEqual(json(shown[0].components[0]).components.map((b) => b.label), ["Refresh"]);
-  assert.deepEqual(up.calls.filter((c) => c.path === "/seerr/api/v1/request" && c.method === "POST").at(-1).body, { mediaType: "tv", mediaId: 1399, seasons: "all", tvdbId: 121361 });
+  assert.deepEqual(
+    json(shown[0].components[0]).components.map((b) => b.label),
+    ["Refresh"],
+  );
+  assert.deepEqual(up.calls.filter((c) => c.path === "/seerr/api/v1/request" && c.method === "POST").at(-1).body, {
+    mediaType: "tv",
+    mediaId: 1399,
+    seasons: "all",
+    tvdbId: 121361,
+  });
   const [req] = env.store.pendingRequests();
   assert.equal(req.discordUserId, "u1");
   const t = env.store.sql.prepare("SELECT data FROM request_trackers WHERE request_id = ?").get(req.id);
   assert.equal(JSON.parse(t.data).dmMessageId, shown[0].id, "the card in the DM is the tracker");
   // What the model was told: the results it could press, then the request card.
   const calls = owui.state.mcpCalls.filter((c) => c.method === "tools/call");
-  assert.deepEqual(calls.map((c) => c.params.name), ["request_series", "press_button"]);
+  assert.deepEqual(
+    calls.map((c) => c.params.name),
+    ["request_series", "press_button"],
+  );
   assert.match(calls[0].result.content[0].text, /Results for \*\*game of thrones\*\*[\s\S]*"1\. Game of Thrones" \(button id: seerr:tv:1399\)/);
   assert.match(calls[1].result.content[0].text, /✅ Requested!/);
 });
@@ -171,7 +226,10 @@ test("/ask: the card takes the place of 'Thinking…' and the answer goes undern
   await env.ai.commands[0].execute(i);
   const edits = i.log.filter((l) => l.type === "edit").map((l) => l.p);
   assert.equal(edits[0].content, "💭 Thinking…");
-  assert.ok(edits.some((p) => p.content === "✅ Requested! I've sent you a DM that keeps you posted until it's ready." && p.embeds?.length), "the original reply became the request card");
+  assert.ok(
+    edits.some((p) => p.content === "✅ Requested! I've sent you a DM that keeps you posted until it's ready." && p.embeds?.length),
+    "the original reply became the request card",
+  );
   const follow = i.log.filter((l) => l.type === "followUp").map((l) => l.p);
   assert.equal(follow.at(-1).content, "Done, it's on its way.");
   assert.equal(follow.at(-1).flags, 64, "only they see it");
@@ -194,7 +252,18 @@ test("members can't run admin commands through the AI, and can only press button
 test("Radarr/Sonarr tools: members get the safe ones, admins all, the stall fixer just these", async () => {
   const env = await setup({ arrApps: true });
   const names = async (conv) => (await env.ai.botTools.list(conv)).map((t) => t.name);
-  const safe = ["find_title", "library_search", "what_to_watch", "recently_added", "title_status", "downloads", "upcoming", "recent_activity", "search_again", "retry_download"];
+  const safe = [
+    "find_title",
+    "library_search",
+    "what_to_watch",
+    "recently_added",
+    "title_status",
+    "downloads",
+    "upcoming",
+    "recent_activity",
+    "search_again",
+    "retry_download",
+  ];
   const adminOnly = ["list_releases", "grab_release", "remove_download", "set_monitored"];
   const member = await names({ ownerId: "u1", where: "dm" });
   for (const n of safe) assert.ok(member.includes(n), n);
@@ -209,7 +278,19 @@ test("Radarr/Sonarr tools: members get the safe ones, admins all, the stall fixe
 
 test("an agent can find its way: title_status → follow its Next step → check again", async () => {
   const env = await setup({ arrApps: true });
-  arr.state.queue.push({ id: 900, app: "radarr", movieId: 2, downloadId: "D1", title: "Alien.1979.1080p-X", size: 100, sizeleft: 0, status: "completed", trackedDownloadState: "importBlocked", trackedDownloadStatus: "warning", statusMessages: [{ messages: ["No files found are eligible for import"] }] });
+  arr.state.queue.push({
+    id: 900,
+    app: "radarr",
+    movieId: 2,
+    downloadId: "D1",
+    title: "Alien.1979.1080p-X",
+    size: 100,
+    sizeleft: 0,
+    status: "completed",
+    trackedDownloadState: "importBlocked",
+    trackedDownloadStatus: "warning",
+    statusMessages: [{ messages: ["No files found are eligible for import"] }],
+  });
   arr.state.findable.movies[2] = "Alien.1979.1080p-GOOD";
   const dm = env.dmFor("u1");
   env.client.emit("messageCreate", env.message("u1", "bot traverse movie/348", { channel: dm, guild: false }));
@@ -218,22 +299,40 @@ test("an agent can find its way: title_status → follow its Next step → check
   assert.match(answer, /^Before: The download is stuck: downloaded but can't be imported/);
   assert.match(answer, /\| Did: retry_download \|/);
   assert.match(answer, /\| After: It's downloading: 25%/);
-  assert.deepEqual(owui.state.mcpCalls.filter((c) => c.method === "tools/call").map((c) => c.params.name), ["title_status", "retry_download", "title_status"]);
+  assert.deepEqual(
+    owui.state.mcpCalls.filter((c) => c.method === "tools/call").map((c) => c.params.name),
+    ["title_status", "retry_download", "title_status"],
+  );
   assert.ok(arr.calls.some((c) => c.method === "DELETE" && c.path.endsWith("/queue/900") && c.query.blocklist === "true"));
 });
-
 
 // ---- the Open WebUI website itself ---------------------------------------------------
 
 const web = (env, user, chat = "site-chat-1") => ({ "x-chat-id": chat, "x-openwebui-user-id": user });
-const toolNames = async (env, headers) => (await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "tools/list" }, headers)).json()).result.tools.map((t) => t.name);
-const callTool = async (env, headers, name, args = {}) => (await (await rpc(env, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, headers)).json()).result;
+const toolNames = async (env, headers) =>
+  (await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "tools/list" }, headers)).json()).result.tools.map((t) => t.name);
+const callTool = async (env, headers, name, args = {}) =>
+  (await (await rpc(env, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, headers)).json()).result;
 
 test("website: an account nobody linked can look things up, nothing more", async () => {
   const env = await setup({ arrApps: true });
   const names = await toolNames(env, web(env, "w1"));
-  assert.deepEqual(names, ["find_title", "library_search", "what_to_watch", "recently_added", "title_status", "downloads", "upcoming", "recent_activity", "playback_check"]);
-  for (const [name, args] of [["request_movie", { query: "heat" }], ["search_again", { ref: "movie/949" }], ["list_releases", { ref: "movie/949" }]]) {
+  assert.deepEqual(names, [
+    "find_title",
+    "library_search",
+    "what_to_watch",
+    "recently_added",
+    "title_status",
+    "downloads",
+    "upcoming",
+    "recent_activity",
+    "playback_check",
+  ]);
+  for (const [name, args] of [
+    ["request_movie", { query: "heat" }],
+    ["search_again", { ref: "movie/949" }],
+    ["list_releases", { ref: "movie/949" }],
+  ]) {
     const r = await callTool(env, web(env, "w1"), name, args);
     assert.equal(r.isError, true, name);
     assert.match(r.content[0].text, /can only look things up for now[\s\S]*\/admin web link[\s\S]*\/admin web access/, name);
@@ -346,7 +445,11 @@ test("website cards: the command's card, a tap on it, and the live tracker it tu
   const theirs = await read(env, web(env, "w2"), `mediahub://card/${snap.card.id}`);
   assert.equal(theirs.gone, true);
   assert.match(theirs.error, /belongs to someone else/);
-  assert.match((await read(env, me, `mediahub://press/${snap.card.id}?button=seerr:movie:604&n=abcdef123456`)).error, /isn't on the card any more/, "disabled buttons can't be pressed");
+  assert.match(
+    (await read(env, me, `mediahub://press/${snap.card.id}?button=seerr:movie:604&n=abcdef123456`)).error,
+    /isn't on the card any more/,
+    "disabled buttons can't be pressed",
+  );
 
   // A tap on "1. The Matrix": requested, and the same card becomes the live tracker (no DM card).
   const before = up.calls.length;
@@ -463,7 +566,19 @@ test("look-up cards: tapping Details adds the title's card under it; Request tur
 test("look-up cards: the downloads card stays live", async () => {
   const env = await setup({ arrApps: true });
   const me = web(env, "w1");
-  arr.state.queue.push({ id: 900, app: "radarr", movieId: 2, downloadId: "D1", title: "Alien.1979.1080p-X", size: 100, sizeleft: 75, status: "downloading", trackedDownloadState: "downloading", estimatedCompletionTime: new Date(Date.now() + 600_000).toISOString(), added: new Date().toISOString() });
+  arr.state.queue.push({
+    id: 900,
+    app: "radarr",
+    movieId: 2,
+    downloadId: "D1",
+    title: "Alien.1979.1080p-X",
+    size: 100,
+    sizeleft: 75,
+    status: "downloading",
+    trackedDownloadState: "downloading",
+    estimatedCompletionTime: new Date(Date.now() + 600_000).toISOString(),
+    added: new Date().toISOString(),
+  });
   const first = cardOf(await callTool(env, me, "downloads", {}));
   assert.match(first.card.content, /1 download/);
   assert.match(first.card.embeds[0].description, /▰▰▰▱▱▱▱▱▱▱ 25%|▰▰▱▱▱▱▱▱▱▱ 25%/);
@@ -483,7 +598,13 @@ test("look-up cards: the downloads card stays live", async () => {
 
 // ---- website accounts without Discord ------------------------------------------------------
 
-const person = (user, role = "user", groups = "", chat = "site-chat-1", name = "Wendy") => ({ "x-chat-id": chat, "x-openwebui-user-id": user, "x-openwebui-user-name": encodeURIComponent(name), "x-openwebui-user-role": role, "x-openwebui-user-groups": groups });
+const person = (user, role = "user", groups = "", chat = "site-chat-1", name = "Wendy") => ({
+  "x-chat-id": chat,
+  "x-openwebui-user-id": user,
+  "x-openwebui-user-name": encodeURIComponent(name),
+  "x-openwebui-user-role": role,
+  "x-openwebui-user-groups": groups,
+});
 async function access(env, who, group) {
   const i = fakeInteraction({ options: { who, group }, userId: "admin1" });
   await env.ai.subcommands.find((s) => s.name === "access").execute(i);
@@ -528,7 +649,14 @@ test("no Discord: pending accounts get nothing more, groups narrow it, Open WebU
   assert.match(await access(env, "group", "Plex Friends"), /the Open WebUI group "Plex Friends"/);
   assert.ok(!(await toolNames(env, person("w2", "user", "Family"))).includes("request_movie"));
   assert.ok((await toolNames(env, person("w3", "user", "Family,plex%20friends"))).includes("request_movie"), "group names: any case");
-  assert.match((await (async () => { const i = fakeInteraction({ options: { who: "group" }, userId: "admin1" }); await env.ai.subcommands.find((s) => s.name === "access").execute(i); return i.last().content; })()), /Give the group's name/);
+  assert.match(
+    await (async () => {
+      const i = fakeInteraction({ options: { who: "group" }, userId: "admin1" });
+      await env.ai.subcommands.find((s) => s.name === "access").execute(i);
+      return i.last().content;
+    })(),
+    /Give the group's name/,
+  );
 
   // /admin web linked lists them.
   const listed = fakeInteraction({ userId: "admin1" });
@@ -597,13 +725,19 @@ test("collections: the card, then one tap requests what's missing, each with its
   const before = up.calls.length;
   const tapped = await read(env, me, `mediahub://press/${card.id}?button=${encodeURIComponent(button.id)}&n=collection-tap-1`);
   assert.equal(tapped.error, undefined, tapped.error);
-  const posted = up.calls.slice(before).filter((c) => c.path === "/seerr/api/v1/request" && c.method === "POST").map((c) => c.body.mediaId);
+  const posted = up.calls
+    .slice(before)
+    .filter((c) => c.path === "/seerr/api/v1/request" && c.method === "POST")
+    .map((c) => c.body.mediaId);
   assert.deepEqual(posted, [603, 605]);
   assert.match(tapped.card.content, /Requested The Matrix Collection\. Each one has a live tracker below\./);
   const done = await until(async () => {
     const r = await read(env, me, `mediahub://card/${card.id}`);
     return r.card?.children?.length === 2 && r.card.children.every((k) => k.tracker) ? r : undefined;
   });
-  assert.deepEqual(done.card.children.map((k) => k.embeds[0].title.replace(/^\S+\s/, "")), ["The Matrix (1999)", "The Matrix Revolutions (2003)"]);
+  assert.deepEqual(
+    done.card.children.map((k) => k.embeds[0].title.replace(/^\S+\s/, "")),
+    ["The Matrix (1999)", "The Matrix Revolutions (2003)"],
+  );
   assert.match(done.card.embeds[1].description, /📨 The Matrix \(1999\)\n📨 The Matrix Revolutions \(2003\) \(someone already asked: you'll get updates too\)/);
 });

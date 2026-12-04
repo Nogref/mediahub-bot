@@ -145,6 +145,13 @@ export interface AiConfig extends KeyedServiceConfig {
   botToolsKey?: string;
 }
 
+/**
+ * The admins' running log: redownloads, missing searches, stuck requests and
+ * automation reports. REDOWNLOAD_LOG_CHANNEL_ID (or /setup channels
+ * redownload_log), else the admin channel.
+ */
+export const logChannelOf = (cfg: Pick<Config, "channels">): string | undefined => cfg.channels.redownloadLog ?? cfg.channels.admin;
+
 function env(name: string): string | undefined {
   const v = process.env[name];
   if (v === undefined) return undefined;
@@ -310,7 +317,17 @@ export function loadConfig(): Config {
   const level = (name: string, fallback: AlertLevel): AlertLevel => {
     const raw = env(name)?.toLowerCase();
     if (!raw) return fallback;
-    const map: Record<string, AlertLevel> = { info: "info", all: "info", ok: "ok", warn: "warn", warning: "warn", error: "error", errors: "error", action: "action", approvals: "action" };
+    const map: Record<string, AlertLevel> = {
+      info: "info",
+      all: "info",
+      ok: "ok",
+      warn: "warn",
+      warning: "warn",
+      error: "error",
+      errors: "error",
+      action: "action",
+      approvals: "action",
+    };
     if (map[raw]) return map[raw]!;
     log.warn(`config: ${name}="${raw}" isn't info, warn, error or action; using ${fallback}.`);
     return fallback;
@@ -375,10 +392,7 @@ export function loadConfig(): Config {
       publicUrl: url("SEERR_PUBLIC_URL"),
       attributeUsers: bool("SEERR_ATTRIBUTE_USERS", true),
     },
-    plex:
-      plexUrl && plexToken
-        ? { url: plexUrl, token: plexToken, movieLibraries: list("PLEX_MOVIE_LIBRARIES") }
-        : undefined,
+    plex: plexUrl && plexToken ? { url: plexUrl, token: plexToken, movieLibraries: list("PLEX_MOVIE_LIBRARIES") } : undefined,
     tautulli: keyed("TAUTULLI"),
     bazarr: (() => {
       const k = keyed("BAZARR");

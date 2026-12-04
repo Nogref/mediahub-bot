@@ -36,12 +36,11 @@ import { RedownloadStore } from "../redownload/store.js";
 import { plexTvFor } from "../services/plextv.js";
 import { askHelperRow } from "../ai/pointer.js";
 import { mention, onWebsite } from "../core/people.js";
-
-type Json = Record<string, any>;
+import { pad2 } from "../core/util.js";
+import type { Json } from "../core/util.js";
 
 const RETRY_COOLDOWN_MS = 6 * 3_600_000;
 const MAX_ACTIVE = 10;
-const pad = (n: number) => String(n).padStart(2, "0");
 const fold = (s: string) =>
   s
     .toLowerCase()
@@ -87,7 +86,11 @@ export const missing: ModuleFactory = (ctx) => {
       for (const s of await api.sonarr.call<Json[]>(`/series`).catch(() => [] as Json[])) {
         const st = s.statistics ?? {};
         const gaps = (st.episodeCount ?? 0) > (st.episodeFileCount ?? 0);
-        out.push({ value: `s:${s.id}`, name: `📺 ${s.title}${s.year ? ` (${s.year})` : ""}${gaps ? " · some missing" : ""}`, hay: fold(`${s.title} ${s.year ?? ""}`) });
+        out.push({
+          value: `s:${s.id}`,
+          name: `📺 ${s.title}${s.year ? ` (${s.year})` : ""}${gaps ? " · some missing" : ""}`,
+          hay: fold(`${s.title} ${s.year ?? ""}`),
+        });
       }
     }
     if (api.radarr) {
@@ -197,8 +200,13 @@ export const missing: ModuleFactory = (ctx) => {
     const label = `${m.title}${m.year ? ` (${m.year})` : ""}`;
     if (m.hasFile) return void (await i.editReply(`**${label}** is already on Plex. If it's broken, \`/redownload start\` swaps in a fresh copy.`));
     if (!m.isAvailable) {
-      const when = [m.digitalRelease, m.physicalRelease].map((d) => (d ? Date.parse(d) : NaN)).filter((n) => n > Date.now()).sort()[0];
-      return void (await i.editReply(`**${label}** isn't out to watch at home yet${when ? ` (expected <t:${Math.floor(when / 1000)}:D>)` : ""}. It'll download automatically once it is.`));
+      const when = [m.digitalRelease, m.physicalRelease]
+        .map((d) => (d ? Date.parse(d) : NaN))
+        .filter((n) => n > Date.now())
+        .sort()[0];
+      return void (await i.editReply(
+        `**${label}** isn't out to watch at home yet${when ? ` (expected <t:${Math.floor(when / 1000)}:D>)` : ""}. It'll download automatically once it is.`,
+      ));
     }
     const target: MissingTarget = { kind: "movie", app: "radarr", key: `missing:radarr:${id}`, label, posterUrl: poster(m.images), movieId: id };
     const blocked = jobGate(target.key, admin);
@@ -209,7 +217,13 @@ export const missing: ModuleFactory = (ctx) => {
     await i.editReply(card(sid, s));
   }
 
-  async function seriesCard(i: ChatInputCommandInteraction | MessageComponentInteraction, id: number, season: number | undefined, admin: boolean, plexUsername?: string) {
+  async function seriesCard(
+    i: ChatInputCommandInteraction | MessageComponentInteraction,
+    id: number,
+    season: number | undefined,
+    admin: boolean,
+    plexUsername?: string,
+  ) {
     if (!api.sonarr) return void (await i.editReply("TV shows aren't set up for this yet (Sonarr needs an API key)."));
     const [series, eps] = await Promise.all([api.sonarr.call<Json>(`/series/${id}`), api.sonarr.call<Json[]>(`/episode`, { query: { seriesId: id } })]);
     const missingAired = eps.filter((e) => aired(e) && !e.hasFile);
@@ -219,12 +233,19 @@ export const missing: ModuleFactory = (ctx) => {
         const next = eps.filter((e) => !aired(e) && e.airDateUtc && e.seasonNumber > 0).sort((a, b) => Date.parse(a.airDateUtc) - Date.parse(b.airDateUtc))[0];
         return void (await i.editReply(
           `👍 Nothing's missing from **${series.title}**: every episode that's aired is on Plex.` +
-            (next ? `\nNext up: S${pad(next.seasonNumber)}E${pad(next.episodeNumber)} airs <t:${Math.floor(Date.parse(next.airDateUtc) / 1000)}:R>.` : ""),
+            (next ? `\nNext up: S${pad2(next.seasonNumber)}E${pad2(next.episodeNumber)} airs <t:${Math.floor(Date.parse(next.airDateUtc) / 1000)}:R>.` : ""),
         ));
       }
       if (seasons.length > 1) {
         const sid = randomBytes(6).toString("hex");
-        sessions.set(sid, { userId: i.user.id, admin, plexUsername, target: { kind: "episodes", app: "sonarr", key: "", label: series.title, seriesId: id }, available: [], chosen: [] });
+        sessions.set(sid, {
+          userId: i.user.id,
+          admin,
+          plexUsername,
+          target: { kind: "episodes", app: "sonarr", key: "", label: series.title, seriesId: id },
+          available: [],
+          chosen: [],
+        });
         return void (await i.editReply({
           content: `**${series.title}** is missing episodes in ${seasons.length} seasons. Which one?`,
           embeds: [],
@@ -265,7 +286,7 @@ export const missing: ModuleFactory = (ctx) => {
     if (blocked) return void (await i.editReply(blocked));
     const available: MissingItem[] = gaps.map((e) => ({
       id: e.id,
-      label: `E${pad(e.episodeNumber)}${e.title && e.title !== "TBA" ? ` · ${truncate(e.title, 50)}` : ""}`,
+      label: `E${pad2(e.episodeNumber)}${e.title && e.title !== "TBA" ? ` · ${truncate(e.title, 50)}` : ""}`,
       state: "searching",
     }));
     const upcoming = inSeason.filter((e) => !aired(e)).length;
@@ -289,13 +310,24 @@ export const missing: ModuleFactory = (ctx) => {
               truncate(s.available.map((a) => `${s.chosen.includes(a.id) ? "☑️" : "⬜"} ${a.label}`).join("\n"), 3000) +
               (upcoming ? `\n\n-# ${upcoming} more ${upcoming === 1 ? "hasn't" : "haven't"} aired yet. Those arrive by themselves.` : ""),
       )
-      .setFooter({ text: approvals ? "An admin will need to OK it first. I'll keep you posted in your DMs." : "I'll keep you posted in your DMs while they download." });
+      .setFooter({
+        text: approvals ? "An admin will need to OK it first. I'll keep you posted in your DMs." : "I'll keep you posted in your DMs while they download.",
+      });
     if (s.target.posterUrl) e.setThumbnail(s.target.posterUrl);
-    const go = movie ? "Look for it" : chosen.length === s.available.length ? `Get ${chosen.length === 1 ? "it" : `all ${chosen.length}`}` : `Get these ${chosen.length}`;
+    const go = movie
+      ? "Look for it"
+      : chosen.length === s.available.length
+        ? `Get ${chosen.length === 1 ? "it" : `all ${chosen.length}`}`
+        : `Get these ${chosen.length}`;
     const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`msc:go:${sid}`).setLabel(approvals ? `Ask an admin (${movie ? "movie" : chosen.length})` : go).setEmoji("⬇️").setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`msc:go:${sid}`)
+        .setLabel(approvals ? `Ask an admin (${movie ? "movie" : chosen.length})` : go)
+        .setEmoji("⬇️")
+        .setStyle(ButtonStyle.Success),
     );
-    if (!movie && s.available.length > 1) row.addComponents(new ButtonBuilder().setCustomId(`msc:pick:${sid}`).setLabel("Choose episodes").setStyle(ButtonStyle.Secondary));
+    if (!movie && s.available.length > 1)
+      row.addComponents(new ButtonBuilder().setCustomId(`msc:pick:${sid}`).setLabel("Choose episodes").setStyle(ButtonStyle.Secondary));
     row.addComponents(new ButtonBuilder().setCustomId(`msc:x:${sid}`).setLabel("Never mind").setStyle(ButtonStyle.Secondary));
     return { content: "", embeds: [e], components: [row] };
   }
@@ -359,7 +391,11 @@ export const missing: ModuleFactory = (ctx) => {
     const dmOk = await engine.startTracker(job);
     const header =
       (approvals ? "📨 Sent to the admins. " : "✅ On it! ") +
-      (dmOk ? "I've sent this to your DMs too, where it keeps updating." : onWebsite(i) ? "This card keeps you posted until it's done." : "Your DMs are closed, so check `/missing` anytime to see how it's going.");
+      (dmOk
+        ? "I've sent this to your DMs too, where it keeps updating."
+        : onWebsite(i)
+          ? "This card keeps you posted until it's done."
+          : "Your DMs are closed, so check `/missing` anytime to see how it's going.");
     await i.editReply({ ...trackerPayload(job), content: header });
     engine.attachReply(job.id, i, header);
     await engine.updateLog(job);
@@ -369,7 +405,8 @@ export const missing: ModuleFactory = (ctx) => {
   async function onTracker(i: MessageComponentInteraction) {
     const [, action, idStr] = i.customId.split(":");
     const job = mstore.job(Number(idStr));
-    if (!job || (job.discordUserId !== i.user.id && !access.isAdmin(i))) return void (await i.reply({ content: "That isn't yours.", flags: MessageFlags.Ephemeral }));
+    if (!job || (job.discordUserId !== i.user.id && !access.isAdmin(i)))
+      return void (await i.reply({ content: "That isn't yours.", flags: MessageFlags.Ephemeral }));
     if (action === "cancel") {
       return void (await i.update({
         content: "Stop looking for these? Anything that's already on Plex stays.",
@@ -394,7 +431,14 @@ export const missing: ModuleFactory = (ctx) => {
     if (!access.isAdmin(i)) return void (await i.reply({ content: "🔒 Only admins can use these buttons.", flags: MessageFlags.Ephemeral }));
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const id = Number(idStr);
-    const msg = action === "approve" ? await engine.approve(id, i.user.id) : action === "deny" ? await engine.deny(id, i.user.id) : action === "cancel" ? await engine.cancel(id, i.user.id) : "Unknown action.";
+    const msg =
+      action === "approve"
+        ? await engine.approve(id, i.user.id)
+        : action === "deny"
+          ? await engine.deny(id, i.user.id)
+          : action === "cancel"
+            ? await engine.cancel(id, i.user.id)
+            : "Unknown action.";
     await i.editReply(msg);
   }
 
@@ -412,8 +456,12 @@ export const missing: ModuleFactory = (ctx) => {
         description: "Get episodes missing from a show, or a movie that never downloaded",
         build: (b) =>
           b
-            .addStringOption((o) => o.setName("title").setDescription("The show or movie (start typing). Leave empty to see your searches").setAutocomplete(true))
-            .addIntegerOption((o) => o.setName("season").setDescription("Shows: which season (optional, I'll ask if there's more than one)").setMinValue(0).setMaxValue(200)),
+            .addStringOption((o) =>
+              o.setName("title").setDescription("The show or movie (start typing). Leave empty to see your searches").setAutocomplete(true),
+            )
+            .addIntegerOption((o) =>
+              o.setName("season").setDescription("Shows: which season (optional, I'll ask if there's more than one)").setMinValue(0).setMaxValue(200),
+            ),
         execute: start,
         autocomplete,
       },

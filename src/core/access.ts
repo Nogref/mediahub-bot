@@ -10,8 +10,6 @@ import { isAdmin } from "./discord.js";
 
 export type Gate = "admin" | "inviter";
 
-export const GATE_ICON: Record<Gate, string> = { admin: "🔒", inviter: "🎟️" };
-
 export function hasRole(i: BaseInteraction, roleId: string | undefined): boolean {
   if (!roleId || !i.member) return false;
   const roles = i.member.roles;

@@ -6,7 +6,16 @@
  * The card shows what's on file and offers the other two fixes as buttons.
  * Same command for the AI helper (its "subtitles" tool) and on the website.
  */
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, type AutocompleteInteraction, type ChatInputCommandInteraction, type MessageComponentInteraction } from "discord.js";
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  MessageFlags,
+  type AutocompleteInteraction,
+  type ChatInputCommandInteraction,
+  type MessageComponentInteraction,
+} from "discord.js";
 import { Colors, truncate } from "../core/discord.js";
 import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
@@ -14,8 +23,8 @@ import { buildAdapters } from "../redownload/arr.js";
 import { Library } from "../redownload/targets.js";
 import type { BazarrClient, BazarrItem, BazarrSub } from "../services/bazarr.js";
 import { isAdmin } from "../core/discord.js";
+import type { Json } from "../core/util.js";
 
-type Json = Record<string, any>;
 type Problem = "missing" | "wrong" | "sync";
 
 interface SubTarget {
@@ -47,8 +56,11 @@ export const subtitles: ModuleFactory = (ctx) => {
   async function langOf(raw: string | null | undefined): Promise<{ code: string; name: string }> {
     const list = await languages();
     const want = (raw ?? "").trim().toLowerCase();
-    const hit = want ? (list.find((l) => l.code2 === want || l.name.toLowerCase() === want) ?? list.find((l) => l.name.toLowerCase().startsWith(want))) : undefined;
-    if (want && !hit && !/^[a-z]{2}$/.test(want)) throw new SubError(`I don't know the language "${raw}". Try its name in English (e.g. Spanish) or a 2-letter code (es).`);
+    const hit = want
+      ? (list.find((l) => l.code2 === want || l.name.toLowerCase() === want) ?? list.find((l) => l.name.toLowerCase().startsWith(want)))
+      : undefined;
+    if (want && !hit && !/^[a-z]{2}$/.test(want))
+      throw new SubError(`I don't know the language "${raw}". Try its name in English (e.g. Spanish) or a 2-letter code (es).`);
     const code = hit?.code2 ?? (want || bazarr!.language);
     return { code, name: hit?.name ?? list.find((l) => l.code2 === code)?.name ?? code.toUpperCase() };
   }
@@ -96,7 +108,8 @@ export const subtitles: ModuleFactory = (ctx) => {
     const download = async (s?: BazarrSub) => bazarr!.download(t, lang.code, { forced: s?.forced, hi: s?.hi });
 
     if (problem === "missing" || (!have.length && problem !== "wrong")) {
-      if (have.length) return `There are already ${lang.name} subtitles${file ? "" : " inside the video file"}. In the player, turn subtitles on and pick ${lang.name}. If they're wrong or out of sync, use the buttons below.`;
+      if (have.length)
+        return `There are already ${lang.name} subtitles${file ? "" : " inside the video file"}. In the player, turn subtitles on and pick ${lang.name}. If they're wrong or out of sync, use the buttons below.`;
       await download();
       return (await fresh())
         ? `✅ Found ${lang.name} subtitles. In the player, turn subtitles on and pick ${lang.name} (restart the video if they don't show up).`
@@ -121,29 +134,52 @@ export const subtitles: ModuleFactory = (ctx) => {
         : `🗑️ Threw those ${lang.name} subtitles away, but no other ${lang.name} subtitles turned up yet.`;
     }
     // Out of sync.
-    if (!file) return `Those ${lang.name} subtitles are inside the video file, so they can't be re-timed. Tap **Wrong or bad** to get a separate set that can be.`;
+    if (!file)
+      return `Those ${lang.name} subtitles are inside the video file, so they can't be re-timed. Tap **Wrong or bad** to get a separate set that can be.`;
     await bazarr!.sync(t, file);
     return `🔧 Re-timing the ${lang.name} subtitles to match the sound. Give it a minute, then restart the video.`;
   }
 
   function card(t: SubTarget, lang: { code: string; name: string }, result: string, item?: BazarrItem) {
-    const onFile = item ? [...new Map(item.subtitles.map((s) => [`${s.code2}|${Boolean(s.path)}`, `${s.name}${s.forced ? " (forced)" : ""}${s.hi ? " (SDH)" : ""}${s.path ? "" : " · inside the video"}`])).values()] : [];
+    const onFile = item
+      ? [
+          ...new Map(
+            item.subtitles.map((s) => [
+              `${s.code2}|${Boolean(s.path)}`,
+              `${s.name}${s.forced ? " (forced)" : ""}${s.hi ? " (SDH)" : ""}${s.path ? "" : " · inside the video"}`,
+            ]),
+          ).values(),
+        ]
+      : [];
     const missing = item ? item.missing_subtitles.map((s) => s.name) : [];
     const e = new EmbedBuilder()
       .setColor(/^✅|^🔧/.test(result) ? Colors.ok : /^😕|^🗑️/.test(result) ? Colors.warn : Colors.info)
       .setTitle(truncate(`💬 Subtitles · ${t.label}`, 256))
-      .setDescription(truncate([result, item ? `\n**On file:** ${onFile.join(", ") || "none"}` : "", missing.length ? `**Still missing:** ${missing.join(", ")}` : ""].filter(Boolean).join("\n"), 4000));
+      .setDescription(
+        truncate(
+          [result, item ? `\n**On file:** ${onFile.join(", ") || "none"}` : "", missing.length ? `**Still missing:** ${missing.join(", ")}` : ""]
+            .filter(Boolean)
+            .join("\n"),
+          4000,
+        ),
+      );
     if (t.poster && /^https:\/\//.test(t.poster)) e.setThumbnail(t.poster);
     const where = t.movie ? `m${t.movie}` : `e${t.series}.${t.episode}`;
-    const b = (p: Problem, label: string, emoji: string) => new ButtonBuilder().setCustomId(`subs:${p}:${lang.code}:${where}`).setLabel(label).setEmoji(emoji).setStyle(ButtonStyle.Secondary);
-    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(b("missing", `Find ${lang.name}`, "🔎"), b("wrong", "Wrong or bad", "🗑️"), b("sync", "Out of sync", "⏱️"));
+    const b = (p: Problem, label: string, emoji: string) =>
+      new ButtonBuilder().setCustomId(`subs:${p}:${lang.code}:${where}`).setLabel(label).setEmoji(emoji).setStyle(ButtonStyle.Secondary);
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      b("missing", `Find ${lang.name}`, "🔎"),
+      b("wrong", "Wrong or bad", "🗑️"),
+      b("sync", "Out of sync", "⏱️"),
+    );
     return { content: "", embeds: [e], components: [row] };
   }
 
   function cooled(userId: string, key: string, admin: boolean): string | undefined {
     if (admin) return undefined;
     const last = recent.get(`${userId}|${key}`);
-    if (last && Date.now() - last < COOLDOWN_MS) return "I just did that one. Give it a couple of minutes (subtitle sites limit how often we can ask), then try again.";
+    if (last && Date.now() - last < COOLDOWN_MS)
+      return "I just did that one. Give it a couple of minutes (subtitle sites limit how often we can ask), then try again.";
     recent.set(`${userId}|${key}`, Date.now());
     for (const [k, at] of recent) if (Date.now() - at > COOLDOWN_MS) recent.delete(k);
     return undefined;
@@ -156,7 +192,11 @@ export const subtitles: ModuleFactory = (ctx) => {
       await i.editReply(card(t, lang, wait, await fetchItem(t).catch(() => undefined)));
       return;
     }
-    await i.editReply({ content: `⏳ ${problem === "sync" ? "Re-timing" : "Looking for"} ${lang.name} subtitles for **${t.label}**… (this can take a minute)`, embeds: [], components: [] });
+    await i.editReply({
+      content: `⏳ ${problem === "sync" ? "Re-timing" : "Looking for"} ${lang.name} subtitles for **${t.label}**… (this can take a minute)`,
+      embeds: [],
+      components: [],
+    });
     log.info(`subtitles: ${i.user.id} → ${t.label} [${problem}, ${lang.code}]`);
     let result: string;
     try {
@@ -222,7 +262,12 @@ export const subtitles: ModuleFactory = (ctx) => {
           if (focused.name === "language") {
             const typed = String(focused.value).toLowerCase();
             const list = (await languages()).filter((l) => !typed || l.name.toLowerCase().startsWith(typed) || l.code2 === typed);
-            await i.respond(list.sort((a, b) => Number(Boolean(b.enabled)) - Number(Boolean(a.enabled))).slice(0, 25).map((l) => ({ name: l.name, value: l.code2 })));
+            await i.respond(
+              list
+                .sort((a, b) => Number(Boolean(b.enabled)) - Number(Boolean(a.enabled)))
+                .slice(0, 25)
+                .map((l) => ({ name: l.name, value: l.code2 })),
+            );
             return;
           }
           await i.respond((await library.search(String(focused.value))).filter((x) => /^[ms]:/.test(x.value)));

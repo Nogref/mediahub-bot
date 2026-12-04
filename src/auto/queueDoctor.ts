@@ -63,7 +63,14 @@ export function groupQueue(app: ArrApp, records: Json[]): QItem[] {
   return [...groups.entries()].map(([k, rs]) => {
     const r = rs[0]!;
     const episodes = rs.map((x) => x.episode).filter(Boolean);
-    const messages = [...new Set(rs.flatMap((x) => (x.statusMessages ?? []).flatMap((m: Json) => m.messages ?? [])).filter(Boolean).map(String))];
+    const messages = [
+      ...new Set(
+        rs
+          .flatMap((x) => (x.statusMessages ?? []).flatMap((m: Json) => m.messages ?? []))
+          .filter(Boolean)
+          .map(String),
+      ),
+    ];
     if (r.errorMessage) messages.push(String(r.errorMessage));
     return {
       app,
@@ -101,7 +108,8 @@ export function diagnose(q: QItem, now: number, stallHours: number): Diagnosis {
     return { kind: "drop", reason: why("the download failed"), search: true, graceMs: 15 * MIN };
   }
 
-  const blocked = q.state === "importblocked" || q.state === "importfailed" || (q.state === "importpending" && (q.tracked === "warning" || q.tracked === "error"));
+  const blocked =
+    q.state === "importblocked" || q.state === "importfailed" || (q.state === "importpending" && (q.tracked === "warning" || q.tracked === "error"));
   if (blocked) {
     if (/matched to (the )?(movie|series) by id|manual import required|via grab history/i.test(text)) {
       return { kind: "import", reason: why("it's waiting for a manual import"), graceMs: 10 * MIN };
@@ -109,7 +117,11 @@ export function diagnose(q: QItem, now: number, stallHours: number): Diagnosis {
     if (/not an upgrade|not a custom format upgrade|existing file.*(better|same|equal)|already (been )?imported|not wanted in profile/i.test(text)) {
       return { kind: "drop", reason: why("it isn't better than the copy already in the library"), search: false, graceMs: 30 * MIN };
     }
-    if (/sample|no (video )?files? (were )?found|no files found are eligible|invalid (video )?file|executable|\.exe\b|dangerous|unsupported extension|password|encrypted|no audio tracks/i.test(text)) {
+    if (
+      /sample|no (video )?files? (were )?found|no files found are eligible|invalid (video )?file|executable|\.exe\b|dangerous|unsupported extension|password|encrypted|no audio tracks/i.test(
+        text,
+      )
+    ) {
       return { kind: "drop", reason: why("the download can't be used"), search: true, graceMs: 30 * MIN };
     }
     if (/archive|\.rar\b|unpack|extract/i.test(text)) {
@@ -182,7 +194,8 @@ export class QueueDoctor {
   async items(): Promise<QItem[]> {
     const out: QItem[] = [];
     for (const app of video(this.d.apps)) {
-      const query = app.key === "radarr" ? { page: 1, pageSize: 500, includeMovie: true } : { page: 1, pageSize: 500, includeSeries: true, includeEpisode: true };
+      const query =
+        app.key === "radarr" ? { page: 1, pageSize: 500, includeMovie: true } : { page: 1, pageSize: 500, includeSeries: true, includeEpisode: true };
       const res = await app.api.call<Json>(`/queue`, { query });
       out.push(...groupQueue(app, res.records ?? (Array.isArray(res) ? res : [])));
     }
@@ -224,7 +237,9 @@ export class QueueDoctor {
         continue;
       }
       if (now - seen.since < dx.graceMs) {
-        watching.push(`👀 **${q.label}** (${q.app.name}): ${dx.reason}. I'll step in ${soon(seen.since + dx.graceMs - now)} if it's still stuck${dx.kind === "drop" && dx.search ? ` (${q.app.name} often sorts these out itself first)` : ""}.`);
+        watching.push(
+          `👀 **${q.label}** (${q.app.name}): ${dx.reason}. I'll step in ${soon(seen.since + dx.graceMs - now)} if it's still stuck${dx.kind === "drop" && dx.search ? ` (${q.app.name} often sorts these out itself first)` : ""}.`,
+        );
         continue;
       }
       const title = titleKey(q);
@@ -235,7 +250,9 @@ export class QueueDoctor {
       if (dx.kind !== "unknown" && tries.length >= this.d.maxTries) {
         if (!st.gaveUp[title]) {
           st.gaveUp[title] = now;
-          ask.push(`🛑 **${q.label}** (${q.app.name}): fixed ${tries.length} times this week and it's stuck again (${dx.reason}). I've stopped; it needs a look.`);
+          ask.push(
+            `🛑 **${q.label}** (${q.app.name}): fixed ${tries.length} times this week and it's stuck again (${dx.reason}). I've stopped; it needs a look.`,
+          );
         }
         continue;
       }
@@ -284,7 +301,14 @@ export class QueueDoctor {
     const lines = [...fixed, ...ask];
     if (!lines.length) {
       // Run by hand: say what it's keeping an eye on (just to them).
-      if (manual && watching.length) return { level: "info", title: `Watching ${watching.length} download${watching.length === 1 ? "" : "s"}`, lines: watching, summary: `watching ${watching.length}`, quiet: true };
+      if (manual && watching.length)
+        return {
+          level: "info",
+          title: `Watching ${watching.length} download${watching.length === 1 ? "" : "s"}`,
+          lines: watching,
+          summary: `watching ${watching.length}`,
+          quiet: true,
+        };
       return undefined;
     }
     return {
@@ -301,7 +325,15 @@ export class QueueDoctor {
     if (ai && !seen.aiAsked && q.app.key !== "lidarr") {
       seen.aiAsked = true;
       claim(claimKey(q), "queue doctor", 2 * HOUR);
-      const job: QueueFix = { app: q.app.name as "Radarr" | "Sonarr", label: q.label, reason, release: q.release, kind: q.app.key === "radarr" ? "movie" : "tv", tmdbId: q.tmdbId, tvdbId: q.tvdbId };
+      const job: QueueFix = {
+        app: q.app.name as "Radarr" | "Sonarr",
+        label: q.label,
+        reason,
+        release: q.release,
+        kind: q.app.key === "radarr" ? "movie" : "tv",
+        tmdbId: q.tmdbId,
+        tvdbId: q.tvdbId,
+      };
       const out = await ai(job).catch((err) => (log.warn(`auto: the AI helper couldn't look at ${q.label}: ${(err as Error).message}`), undefined));
       if (out?.fixed) {
         seen.did = "ai";
@@ -316,7 +348,9 @@ export class QueueDoctor {
       }
       if (out) {
         seen.told = true;
-        ask.push(`🙋 **${q.label}** (${q.app.name}): ${reason}. The AI helper had a look but couldn't fix it: ${out.summary || "no luck"}. It needs a look in ${q.app.name} → Activity.`);
+        ask.push(
+          `🙋 **${q.label}** (${q.app.name}): ${reason}. The AI helper had a look but couldn't fix it: ${out.summary || "no luck"}. It needs a look in ${q.app.name} → Activity.`,
+        );
         return;
       }
     }
@@ -366,5 +400,6 @@ export class QueueDoctor {
 }
 
 const soon = (ms: number) => (ms < 90 * MIN ? `in about ${Math.max(1, Math.round(ms / MIN))} min` : `in about ${Math.round(ms / HOUR)} h`);
-const titleKey = (q: QItem) => (q.app.key === "radarr" ? `radarr:${q.movieId ?? q.release}` : `sonarr:${q.seriesId ?? q.release}:${[...q.episodeIds].sort().join(",")}`);
+const titleKey = (q: QItem) =>
+  q.app.key === "radarr" ? `radarr:${q.movieId ?? q.release}` : `sonarr:${q.seriesId ?? q.release}:${[...q.episodeIds].sort().join(",")}`;
 export const claimKey = (q: Pick<QItem, "tmdbId" | "tvdbId">) => (q.tmdbId ? `movie:${q.tmdbId}` : q.tvdbId ? `tv:${q.tvdbId}` : undefined);

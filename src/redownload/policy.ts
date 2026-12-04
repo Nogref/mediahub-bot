@@ -76,7 +76,10 @@ export function precheck(
     }
     const { used, nextFreeAt } = quotaUsed(rs, who.id, now);
     if (used + target.weight > limits.dailyLimit) {
-      const what = target.weight > 1 ? `A whole season uses ${target.weight} of your ${limits.dailyLimit} daily redownloads` : `You've used your ${limits.dailyLimit} redownloads for the last 24 hours`;
+      const what =
+        target.weight > 1
+          ? `A whole season uses ${target.weight} of your ${limits.dailyLimit} daily redownloads`
+          : `You've used your ${limits.dailyLimit} redownloads for the last 24 hours`;
       return `🔢 ${what} (${used} used). ${nextFreeAt ? `A slot frees up <t:${Math.floor(nextFreeAt / 1000)}:R>.` : ""}`;
     }
   }

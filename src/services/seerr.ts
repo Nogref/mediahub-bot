@@ -123,11 +123,9 @@ export class SeerrClient {
 
   async search(query: string): Promise<SeerrSearchResult[]> {
     // Query is pre-encoded by hand, so build the URL directly instead of via `query`.
-    const res = await request<{ results: SeerrSearchResult[] }>(
-      this.name,
-      `${this.cfg.url}/api/v1/search?query=${encodeQuery(query)}&page=1`,
-      { headers: { "X-Api-Key": this.cfg.apiKey } },
-    );
+    const res = await request<{ results: SeerrSearchResult[] }>(this.name, `${this.cfg.url}/api/v1/search?query=${encodeQuery(query)}&page=1`, {
+      headers: { "X-Api-Key": this.cfg.apiKey },
+    });
     return res.results ?? [];
   }
 

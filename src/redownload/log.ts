@@ -47,9 +47,15 @@ export function logEmbed(j: Job): EmbedBuilder {
   const e = new EmbedBuilder()
     .setColor(COLOR[j.state] ?? Colors.info)
     .setTitle(truncate(`🔁 Redownload #${j.id} · ${j.target.label}`, 256))
-    .setDescription(`**${STATE_TEXT[j.state]}**${j.progress !== undefined && j.state === "downloading" ? ` (${j.progress}%)` : ""}${j.outcome ? `\n${j.outcome}` : ""}`)
+    .setDescription(
+      `**${STATE_TEXT[j.state]}**${j.progress !== undefined && j.state === "downloading" ? ` (${j.progress}%)` : ""}${j.outcome ? `\n${j.outcome}` : ""}`,
+    )
     .addFields(
-      { name: "Requested by", value: `${mention(j.discordUserId)}${j.plexUsername ? ` · Plex: ${j.plexUsername}` : ""}${j.bypassLimits ? " · admin" : ""}`, inline: false },
+      {
+        name: "Requested by",
+        value: `${mention(j.discordUserId)}${j.plexUsername ? ` · Plex: ${j.plexUsername}` : ""}${j.bypassLimits ? " · admin" : ""}`,
+        inline: false,
+      },
       { name: "Reason", value: truncate(`${PROBLEMS[j.problem] ?? j.problem}${j.details ? `: ${j.details}` : " (no details given)"}`, 1024) },
       { name: "Replacing", value: truncate(oldText, 1024), inline: true },
     )
@@ -57,7 +63,16 @@ export function logEmbed(j: Job): EmbedBuilder {
     .setTimestamp(new Date(j.updatedAt));
   if (j.current) e.addFields({ name: "With", value: truncate(`${releaseSummary(j.current)}\n\`${j.current.title}\``, 1024), inline: true });
   if (j.events.length) {
-    e.addFields({ name: "Timeline", value: truncate(j.events.slice(-8).map((ev) => `<t:${Math.floor(ev.at / 1000)}:t> ${ev.text}`).join("\n"), 1024) });
+    e.addFields({
+      name: "Timeline",
+      value: truncate(
+        j.events
+          .slice(-8)
+          .map((ev) => `<t:${Math.floor(ev.at / 1000)}:t> ${ev.text}`)
+          .join("\n"),
+        1024,
+      ),
+    });
   }
   if (j.target.posterUrl) e.setThumbnail(j.target.posterUrl);
   return e;
