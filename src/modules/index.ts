@@ -54,3 +54,37 @@ export const moduleFactories: ModuleFactory[] = [
   settings, //      /setup channels|links|show
   // /help is added in src/index.ts because it lists everything above.
 ];
+
+/**
+ * What each feature is and what it needs, for the admin page ("off: needs Seerr").
+ * Keyed by the factory's name. Features not listed need nothing.
+ */
+export const moduleInfo: Record<string, { label: string; needs?: string }> = {
+  mediaRequests: { label: "Movie and show requests (/request)", needs: "Seerr (SEERR_URL, SEERR_API_KEY)" },
+  musicRequests: { label: "Music requests (/request album)", needs: "Lidarr or Aurral" },
+  myRequests: { label: "Your requests (/requests)", needs: "Seerr, Lidarr or Aurral" },
+  report: { label: "Problem reports (/report)", needs: "Seerr" },
+  suggestions: { label: "Suggestions (/suggest)" },
+  commandsOnly: { label: "Commands-only channels" },
+  redownload: { label: "Replace a broken file (/redownload)", needs: "Radarr, Sonarr or Lidarr with API keys" },
+  missing: { label: "Missing episodes and movies (/missing)", needs: "Radarr or Sonarr with API keys" },
+  subtitles: { label: "Subtitles (/subtitles)", needs: "Bazarr, and Radarr or Sonarr with API keys" },
+  plexLink: { label: "Plex account links (/plex)", needs: "Plex (PLEX_URL, PLEX_TOKEN)" },
+  invites: { label: "Invites (/invite)", needs: "Wizarr" },
+  aurralAccounts: { label: "Music accounts (/aurral)", needs: "Aurral" },
+  webhooks: { label: "Webhooks and announcements" },
+  requestTracker: { label: "Request trackers", needs: "Seerr, Lidarr or Aurral" },
+  statusBoard: { label: "Status board and checks", needs: "at least one service" },
+  stats: { label: "Stats (/stats)" },
+  random: { label: "Random movie (/random)", needs: "Plex" },
+  posts: { label: "Welcome and info posts" },
+  pings: { label: "Ping settings (/pings)" },
+  notifySettings: { label: "Email and push choices (/notify)", needs: "email (SMTP_HOST…) or phone push (NTFY_…)" },
+  automations: { label: "Automations (/admin auto)", needs: "Radarr/Sonarr API keys, Lidarr or Plex" },
+  settings: { label: "Discord settings (/setup)" },
+  aiHelper: { label: "AI helper and website tools", needs: "Open WebUI (OPENWEBUI_URL, OPENWEBUI_API_KEY, OPENWEBUI_MODEL)" },
+  help: { label: "Help (/help)" },
+};
+
+/** Features switched off on the admin page (they stay off from the next start). */
+export const DISABLED_KV = "admin.disabledModules";

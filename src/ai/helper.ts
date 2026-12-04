@@ -286,6 +286,10 @@ export class AiHelper {
     c.pending = r.pending ? { messageId: r.messageId, callId: r.pending.callId, name: r.pending.name, args: r.pending.args } : undefined;
     c.lastActivityAt = Date.now();
     this.save(c);
+    const who = c.where === "fix" ? `background job "${c.key}" for ${c.ownerName}` : `${c.ownerName} (${c.where})`;
+    log.info(
+      `ai: answered ${who}${r.pending ? ", waiting for an approval" : ""}${r.error ? ` with an error: ${String(r.error).slice(0, 120)}` : ""} · chat ${r.chatId}`,
+    );
   }
 
   private reasonFor(err: unknown): string {

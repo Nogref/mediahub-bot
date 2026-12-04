@@ -10,7 +10,7 @@ npm run format    # fix formatting
 npm run build && node --env-file=.env dist/index.js
 ```
 
-Set `LOG_LEVEL=debug` to see each webhook and API call. Logs mask API keys and tokens in URLs, and shorten email addresses.
+Set `LOG_LEVEL=debug` to see each webhook and API call. Start log lines with their area (`ai: …`, `discord: …`, `auto: …`): the [admin page](admin-page.md) filters on it. Logs mask API keys and tokens in URLs, and shorten email addresses.
 
 ## The big picture
 
@@ -170,7 +170,8 @@ src/
   ai/                   AI helper (conversations, prompts, Discord formatting), the bot's commands and tools as an MCP
                         server (botTools, virtual, tools, arrTools, playback), the Plex index, website cards and accounts
   webhooks/             one payload parser per sender
-  web/server.ts         Express: /webhook/:service, /mcp, /auto/approve, /healthz
+  admin/page.ts         the admin page's HTML (modules/adminPage.ts serves it and its API)
+  web/server.ts         Express: /webhook/:service, /mcp, /auto/approve, /admin, /healthz
 test/                   node:test suites; mock*.mjs are fake versions of the apps
 scripts/                Unraid template generator, docs checks
 docs/                   these pages

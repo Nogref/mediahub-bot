@@ -84,6 +84,10 @@ export interface Config {
   /** The bot's address as people's phones and browsers reach it (for approve links in email and push). */
   publicUrl?: string;
   auto: AutoConfig;
+  /** The admin page (/admin): its password; the page is off without one. */
+  adminPassword?: string;
+  /** Days of daily log files to keep in the data folder (0: none). */
+  logKeepDays: number;
   /** plex.tv base URL (only overridden in tests). */
   plexTvUrl: string;
   /** Present in the requested env contract; no feature reads it yet (see docs/troubleshooting.md, "Not used"). */
@@ -443,6 +447,8 @@ export function loadConfig(): Config {
       digestMinutes: num("ALERT_DIGEST_MINUTES", 5, 0),
     },
     publicUrl: url("BOT_PUBLIC_URL"),
+    adminPassword: env("ADMIN_PASSWORD"),
+    logKeepDays: num("LOG_KEEP_DAYS", 14, 0),
     auto: {
       queueDoctor: bool("AUTO_QUEUE_DOCTOR", true),
       badFiles: bool("AUTO_BAD_FILES", true),

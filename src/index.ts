@@ -9,19 +9,22 @@
  */
 import { ApplicationFlags, Client, Events, GatewayIntentBits, Partials, REST, Routes } from "discord.js";
 import { EventEmitter } from "node:events";
+import path from "node:path";
 import { loadConfig } from "./config.js";
 import { Access } from "./core/access.js";
 import { Store } from "./core/db.js";
 import { setDefaultTimeout } from "./core/http.js";
 import { log } from "./core/logger.js";
-import type { AppContext, BotModule } from "./core/module.js";
+import type { AppContext, BotModule, ModuleFactory } from "./core/module.js";
 import { Registry } from "./core/registry.js";
 import { RoleDirectory } from "./core/roles.js";
 import { applyStoredSettings } from "./core/settings.js";
 import { inviteUrl, resolveGuild } from "./core/setup.js";
 import { aiHelperModule } from "./modules/aiHelper.js";
 import { helpModule } from "./modules/help.js";
-import { moduleFactories } from "./modules/index.js";
+import { DISABLED_KV, moduleFactories, moduleInfo } from "./modules/index.js";
+import { adminPage, type ModuleState } from "./modules/adminPage.js";
+import { startLogFiles } from "./core/logger.js";
 import { Notifier } from "./notify/notifier.js";
 import { noteFromPayload, Outbox, setOutbox } from "./notify/outbox.js";
 import { setPersonalRelay } from "./core/discord.js";
@@ -33,6 +36,7 @@ async function main() {
   setDefaultTimeout(cfg.http.timeoutMs);
 
   const store = new Store(cfg.dataDir);
+  startLogFiles(path.join(cfg.dataDir, "logs"), cfg.logKeepDays);
   const services = buildServices(cfg);
   const discordOn = Boolean(cfg.discordToken);
   // Guild messages: commands-only channels remove non-command messages (without reading them),
@@ -62,24 +66,41 @@ async function main() {
   const ctx: AppContext = { cfg, store, client, services, notifier, roles, access, bus: new EventEmitter(), hooks: {} };
 
   let registry: Registry | undefined;
-  const factories = [
-    ...moduleFactories,
-    aiHelperModule(
-      () => registry?.help ?? [],
-      () => registry,
-    ),
-    helpModule(() => registry?.help ?? []),
+  const factories: Array<[string, ModuleFactory]> = [
+    ...moduleFactories.map((f): [string, ModuleFactory] => [f.name, f]),
+    [
+      "aiHelper",
+      aiHelperModule(
+        () => registry?.help ?? [],
+        () => registry,
+      ),
+    ],
+    ["help", helpModule(() => registry?.help ?? [])],
   ];
+  // Which features are on, and why the rest aren't (for the admin page).
+  const disabled = new Set(store.kvGet<string[]>(DISABLED_KV) ?? []);
+  const moduleStates: ModuleState[] = [];
   const modules: BotModule[] = [];
-  for (const f of factories) {
+  for (const [name, f] of factories) {
+    const info = moduleInfo[name] ?? { label: name };
+    if (disabled.has(name)) {
+      moduleStates.push({ name, label: info.label, on: false, why: "switched off on the admin page" });
+      continue;
+    }
     try {
       const m = f(ctx);
       if (m) modules.push(m);
+      moduleStates.push({ name, label: info.label, on: Boolean(m), why: m ? undefined : info.needs ? `needs ${info.needs}` : "not set up" });
     } catch (err) {
-      log.error(`module failed to initialise; skipping it`, err);
+      log.error(`module ${name} failed to initialise; skipping it`, err);
+      moduleStates.push({ name, label: info.label, on: false, why: `failed to start: ${(err as Error).message}` });
     }
   }
+  if (disabled.size) log.info(`modules switched off on the admin page: ${[...disabled].join(", ")}`);
   registry = new Registry(modules, cfg, access);
+  // The admin page goes last: it shows everything above.
+  const admin = adminPage(ctx, { modules, moduleStates, registry: () => registry, startedAt: Date.now() });
+  if (admin) modules.push(admin);
 
   const configured = Object.entries(services)
     .filter(([, v]) => v)

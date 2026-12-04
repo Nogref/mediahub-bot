@@ -226,6 +226,15 @@ Details: docs/automations.md.
 | `AUTO_HEALTH_WATCH` | `true` | Health watch (every 5 min): Radarr/Sonarr/Lidarr's own warnings (re-tests failing indexers and download clients first), free disk space and Plex remote access. |
 | `AUTO_DISK_MIN_GB` | `50` | Warn when a disk has less than this much free (GB), or under 5%. |
 
+## Admin page (http://<bot>:8787/admin)
+
+See what the bot is doing, its logs live, and switch automations and settings. Off until you set a password. Signing in keeps you signed in for 30 days; changing it signs everyone out. Details: docs/admin-page.md.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `ADMIN_PASSWORD` |  |  |
+| `LOG_KEEP_DAYS` | `14` | Days of daily log files to keep in the data folder (logs/bot-YYYY-MM-DD.log). 0 = none. |
+
 ## Tuning (defaults are fine)
 
 | Setting | Default | What it does |

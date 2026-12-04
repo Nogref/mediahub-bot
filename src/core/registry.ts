@@ -190,7 +190,11 @@ export class Registry {
         const h = this.handlers.get(handlerKey(i));
         if (!h) return respond(i, "That command isn't available right now (its service may not be configured).");
         const denied = this.access.check(i, gateOf(h));
-        if (denied) return respond(i, denied);
+        if (denied) {
+          log.info(`discord: ${i.user.username} tried /${handlerKey(i)} (not allowed)`);
+          return respond(i, denied);
+        }
+        log.info(`discord: ${i.user.username} ran /${handlerKey(i)}`);
         await h.execute(i);
       } else if (i.isAutocomplete()) {
         const h = this.handlers.get(handlerKey(i));
@@ -201,6 +205,7 @@ export class Registry {
         const prefix = i.customId.split(":")[0];
         const fn = this.components.get(prefix);
         if (!fn) return respond(i, "This button has expired. Run the command again.");
+        log.info(`discord: ${i.user.username} pressed ${i.customId.slice(0, 80)}`);
         await fn(i);
       } else if (i.isModalSubmit()) {
         const fn = this.modals.get(i.customId.split(":")[0]);

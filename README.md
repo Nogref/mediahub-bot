@@ -12,6 +12,7 @@ People can use it from **Discord**, from your **Open WebUI** website (an AI assi
 - **A website, no Discord needed.** On the Open WebUI site, the same commands show up as cards with posters and working buttons, and request cards turn into live trackers. [The website](docs/website.md)
 - **Automations.** A queue doctor fixes stuck and failed downloads anywhere in Radarr and Sonarr, a bad-file check flags camera copies, cut-off files and wrong-language audio (replacing waits for your OK), missing episodes get searched for, and a health watch keeps an eye on the apps, disks and Plex remote access. [Automations](docs/automations.md)
 - **Email and phone push.** Admin alerts and reports by email and the ntfy app (with approve buttons), and everyone chooses how they hear about their own requests. [Notifications](docs/notifications.md)
+- **An admin page.** See what the bot is doing, its logs live (AI, Discord and everything else), switch automations and settings, and see which features are on and why. [Admin page](docs/admin-page.md)
 - **Running the server.** A live status board, new-content announcements (off by default), Wizarr invites for trusted inviters, music accounts on Aurral, opt-in pings, and a welcome post. [Features](docs/features.md)
 
 Two rules shape it:
@@ -39,6 +40,7 @@ The full walk-through, including the Discord application, Docker Compose and run
 | [The website](docs/website.md) | Open WebUI with the bot's cards and live trackers, friends without Discord |
 | [Automations](docs/automations.md) | Queue doctor, bad-file check, missing search, health watch |
 | [Notifications](docs/notifications.md) | Email and phone push for admins and for everyone's own updates |
+| [Admin page](docs/admin-page.md) | A page for you: what the bot is doing, live logs, switches, and which features are on |
 | [Configuration](docs/configuration.md) | Every setting, generated from [`.env.example`](.env.example) |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and fixes |
 | [Development](docs/development.md) | How it's built, adding features, tests, CI and publishing |
