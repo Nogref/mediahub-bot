@@ -158,6 +158,16 @@ export class SeerrClient {
     return this.call(`/issue/${id}`);
   }
 
+  /** Adds a comment to an issue (shown in Seerr under the report). */
+  commentIssue(id: number, message: string): Promise<unknown> {
+    return this.call(`/issue/${id}/comment`, { method: "POST", body: { message } });
+  }
+
+  /** Marks an issue resolved (Seerr's webhook then says so, and the reporter hears). */
+  resolveIssue(id: number): Promise<unknown> {
+    return this.call(`/issue/${id}/resolved`, { method: "POST" });
+  }
+
   requestCount(): Promise<{ total: number; movie: number; tv: number; pending: number; approved: number; available?: number }> {
     return this.call(`/request/count`);
   }

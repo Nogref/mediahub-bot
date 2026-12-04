@@ -131,6 +131,7 @@ Aurral has no invite links, but its admin API can create users, so the bot does 
 
 - **`/requests`** shows the live tracker card for your newest requests still on the way, a line each for the rest, and what landed in the last two weeks.
 - **`/report`** autocompletes titles that are in the library, takes a problem type (video, audio, subtitles, other), a description and an optional season/episode, and files a **Seerr issue** under your Seerr user if your Discord ID is linked there. Admins see it in the admin channel and handle it in Seerr as usual. When it's marked **resolved**, the reporter gets a DM, either straight away via Seerr's *Issue Resolved* webhook or within `REQUEST_RECONCILE_MINUTES` from the bot's own check. If their DMs are closed, they get a mention in the announcements channel instead (only while announcements are on).
+- **With the [AI helper](ai-helper.md)** (`AUTO_AI_FALLBACK`), each new report gets a first look straight away: missing, wrong or out-of-sync subtitles are fixed, missing episodes searched for, and a bad file is flagged for an admin to OK replacing it. If it fixed the problem, the reporter is told what was done and the Seerr issue is resolved (with a comment); if not, the admins get what it found, in the log channel and as a comment on the issue.
 
 ## Self-serve redownloads
 

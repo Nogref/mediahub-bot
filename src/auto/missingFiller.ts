@@ -7,20 +7,29 @@
  * The next run says which of them turned up.
  */
 import type { Store } from "../core/db.js";
+import type { AiTask, FixOutcome } from "../core/module.js";
+import { missingCheck } from "./aiJobs.js";
 import { command, labelFor, type ArrApp, type Json } from "./arr.js";
 import type { Report } from "./runner.js";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const STATE_KEY = "auto.missing";
+/** Searches with nothing found before the AI looks for a setup problem, and how many it looks at per run. */
+const AI_AFTER_TRIES = 4;
+const AI_PER_RUN = 2;
 
 interface Tried {
   n: number;
   at: number;
   label: string;
+  /** First search. */
+  first?: number;
 }
 interface MissingState {
   tried: Record<string, Tried>;
+  /** When the AI last looked into a show or movie that never turns up. */
+  aiChecked?: Record<string, number>;
 }
 
 export interface Wanted {
@@ -33,6 +42,8 @@ export interface Wanted {
   episodeId?: number;
   seriesId?: number;
   season?: number;
+  /** The AI's ref (movie/603, show/1399). */
+  ref?: string;
 }
 
 /** 1, 2, 4, 7, 7, … days. */
@@ -42,6 +53,8 @@ export interface MissingDeps {
   apps: ArrApp[];
   store: Pick<Store, "kvGet" | "kvSet">;
   perRun: number;
+  /** The AI helper's look at titles that never turn up (AUTO_AI_FALLBACK). */
+  aiTask?: () => ((job: AiTask) => Promise<FixOutcome | undefined>) | undefined;
   now?: () => number;
 }
 
@@ -72,6 +85,7 @@ export class MissingFiller {
             episodeId: e.id,
             seriesId: e.seriesId,
             season: e.seasonNumber,
+            ref: e.series?.tmdbId ? `show/${e.series.tmdbId}` : undefined,
           });
         }
       } else if (app.key === "radarr") {
@@ -79,7 +93,7 @@ export class MissingFiller {
         for (const m of movies ?? []) {
           if (!m.monitored || m.hasFile || !m.isAvailable) continue;
           if (m.added && now - Date.parse(m.added) < DAY) continue; // Radarr searched when it was added
-          out.push({ key: `radarr:${m.id}`, app, label: labelFor(app, m), group: "movies", movieId: m.id });
+          out.push({ key: `radarr:${m.id}`, app, label: labelFor(app, m), group: "movies", movieId: m.id, ref: m.tmdbId ? `movie/${m.tmdbId}` : undefined });
         }
       }
     }
@@ -117,10 +131,12 @@ export class MissingFiller {
       if (app.key === "radarr") await command(app, { name: "MoviesSearch", movieIds: ws.map((w) => w.movieId!) });
       else await command(app, { name: "EpisodeSearch", episodeIds: ws.map((w) => w.episodeId!) });
     }
-    for (const w of pick) st.tried[w.key] = { n: (st.tried[w.key]?.n ?? 0) + 1, at: now, label: w.label };
+    for (const w of pick) st.tried[w.key] = { n: (st.tried[w.key]?.n ?? 0) + 1, at: now, label: w.label, first: st.tried[w.key]?.first ?? now };
     this.d.store.kvSet(STATE_KEY, st);
+    const looked = await this.askAi(wanted, st, now);
+    if (looked.length) this.d.store.kvSet(STATE_KEY, st);
 
-    if (!pick.length && !found.length) {
+    if (!pick.length && !found.length && !looked.length) {
       return manual
         ? { level: "info", title: "Missing check", lines: [], summary: wanted.length ? `${wanted.length} missing, all searched recently` : "nothing missing" }
         : undefined;
@@ -142,14 +158,60 @@ export class MissingFiller {
       lines.push(
         `🔎 Searched for ${pick.length} missing: ${parts.join(", ")}.${due.length > pick.length ? ` ${due.length - pick.length} more next time.` : ""}`,
       );
+    lines.push(...looked);
     return {
       level: "info",
       title: found.length
         ? `${found.length} missing item${found.length === 1 ? "" : "s"} turned up`
-        : `Searched for ${pick.length} missing item${pick.length === 1 ? "" : "s"}`,
+        : pick.length
+          ? `Searched for ${pick.length} missing item${pick.length === 1 ? "" : "s"}`
+          : "Looked into titles that never turn up",
       lines,
       summary: `searched ${pick.length}${found.length ? `, ${found.length} turned up` : ""} (${wanted.length} missing in all)`,
     };
+  }
+
+  /**
+   * Titles searched AI_AFTER_TRIES times or more with nothing found: the AI looks for a setup
+   * problem (a show at a time, at most AI_PER_RUN a run, again after a month). Returns report lines.
+   */
+  private async askAi(wanted: Wanted[], st: MissingState, now: number): Promise<string[]> {
+    const ai = this.d.aiTask?.();
+    if (!ai) return [];
+    st.aiChecked ??= {};
+    for (const [k, t] of Object.entries(st.aiChecked)) if (now - t > 30 * DAY) delete st.aiChecked[k];
+    const subjects = new Map<string, { w: Wanted; tries: number; first: number }>();
+    for (const w of wanted) {
+      const t = st.tried[w.key];
+      if (!t || t.n < AI_AFTER_TRIES) continue;
+      const subject = w.seriesId ? `sonarr:series:${w.seriesId}` : w.key;
+      if (st.aiChecked[subject] || subjects.has(subject)) continue;
+      subjects.set(subject, { w, tries: t.n, first: t.first ?? t.at });
+    }
+    const lines: string[] = [];
+    for (const [subject, { w, tries, first }] of [...subjects].slice(0, AI_PER_RUN)) {
+      st.aiChecked[subject] = now;
+      const label = w.seriesId ? w.group : w.label;
+      const out = await ai({
+        key: `auto:missing:${subject}`,
+        label,
+        by: "the missing search",
+        text: missingCheck({
+          label: w.seriesId ? `${w.group} (e.g. ${w.label})` : w.label,
+          ref: w.ref,
+          app: w.app.name,
+          tries,
+          days: Math.max(1, Math.round((now - first) / DAY)),
+        }),
+      }).catch(() => undefined);
+      if (!out) continue;
+      lines.push(
+        out.fixed
+          ? `🤖 **${label}** never turned up, so the AI helper looked: ${out.summary}`
+          : `🙋 **${label}** never turns up. The AI helper looked: ${out.summary || "no luck"}`,
+      );
+    }
+    return lines;
   }
 }
 

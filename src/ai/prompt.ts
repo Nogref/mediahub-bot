@@ -111,14 +111,14 @@ export interface StuckRequest {
 
 export function fixPrompt(server: string, extra?: string, botTools = false): string {
   return [
-    `You fix stuck downloads for "${server}", a private Plex server. Nobody is watching: work on your own with your tools, then report back.`,
-    "Stick to the one title you're given. Don't delete media files, don't change any settings, and don't touch anything else.",
+    `You look after "${server}", a private Plex server, in the background: stuck downloads, titles that never turn up, files that look bad, and problems members report. Nobody is watching: work on your own with your tools, then report back.`,
+    "Stick to the one title you're given. Don't delete media files, don't change any settings, and don't touch anything else. A file that needs replacing goes to the admins with flag_bad_file.",
     ...(botTools
       ? [
-          "Start with title_status on the ref you're given. Follow its Next steps: retry_download for a stuck download, search_again when nothing was found, or list_releases then grab_release to pick a good copy yourself (prefer ✅ acceptable ones with seeders). Afterwards run title_status again to confirm something is downloading before you report.",
+          "For a stuck or missing download, start with title_status on the ref you're given. Follow its Next steps: retry_download for a stuck download, search_again when nothing was found, or list_releases then grab_release to pick a good copy yourself (prefer ✅ acceptable ones with seeders). Afterwards run title_status again to confirm something is downloading before you report.",
         ]
       : []),
-    "Finish with a last line in exactly one of these two forms:",
+    "When the job asks for a VERDICT line, end with that. Otherwise finish with a last line in exactly one of these two forms:",
     "RESULT: fixed - <one short sentence for the person who asked for it: plain words, no app names>",
     "RESULT: not fixed - <one short sentence for the admins about what you found>",
     ...(extra ? ["", "House rules from the admins:", extra] : []),

@@ -217,7 +217,7 @@ Details: docs/automations.md.
 | `AUTO_QUEUE_DOCTOR` | `true` | Queue doctor (every 10 min): fixes failed, stalled and stuck downloads anywhere in Radarr's and Sonarr's queues (remove + blocklist + search again, or a safe manual import), then tells you. |
 | `AUTO_STALL_HOURS` | `6` | A download with no progress for this many hours counts as stalled. |
 | `AUTO_MAX_TRIES` | `3` | After this many fixes of the same title in a week, it stops and asks you instead. |
-| `AUTO_AI_FALLBACK` | `true` | Problems it has no rule for go to the AI helper first (when the AI helper is set up). |
+| `AUTO_AI_FALLBACK` | `true` | Let the AI helper step in where the rules run out (when the AI helper is set up): downloads the doctor has no rule for, a different copy for a title that keeps failing, titles the missing search never finds, a second opinion on bad files, and a first look at /report problems. |
 | `AUTO_BAD_FILES` | `true` | Bad-file check (after each import): camera copies, cut-off files, wrong-language audio, empty files. Replacing deletes the file, so it always waits for your OK. |
 | `AUTO_GOOD_LANGUAGES` | `English` | Audio that's fine besides the title's own original language (comma-separated names). |
 | `AUTO_MISSING_SEARCH` | `true` | Missing search: aired episodes and released movies that never downloaded, every N hours, backing off per title (1, 2, 4, then 7 days), at most AUTO_MISSING_PER_RUN searches a run. |

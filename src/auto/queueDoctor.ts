@@ -13,7 +13,8 @@
  * same title in a week it stops and asks an admin instead.
  */
 import type { Store } from "../core/db.js";
-import type { FixOutcome } from "../core/module.js";
+import type { AiTask, FixOutcome } from "../core/module.js";
+import { pickRelease } from "./aiJobs.js";
 import { log } from "../core/logger.js";
 import { claim, claimedBy, type Report } from "./runner.js";
 import { labelFor, searchFor, video, type ArrApp, type Json } from "./arr.js";
@@ -42,6 +43,8 @@ export interface QItem {
   tmdbId?: number;
   seriesId?: number;
   tvdbId?: number;
+  /** The show's TMDB ID (for the AI's ref). */
+  showTmdbId?: number;
   episodeIds: number[];
 }
 
@@ -91,6 +94,7 @@ export function groupQueue(app: ArrApp, records: Json[]): QItem[] {
       tmdbId: r.movie?.tmdbId ?? undefined,
       seriesId: r.seriesId ?? r.series?.id ?? undefined,
       tvdbId: r.series?.tvdbId ?? undefined,
+      showTmdbId: r.series?.tmdbId ?? undefined,
       episodeIds: [...new Set(rs.map((x) => x.episodeId ?? x.episode?.id).filter((n): n is number => typeof n === "number"))],
     };
   });
@@ -161,6 +165,10 @@ interface QueueState {
   tries: Record<string, number[]>;
   /** Titles we gave up on (so it's said once a week). */
   gaveUp: Record<string, number>;
+  /** Releases that failed, per title (for the AI to steer clear of). */
+  failed?: Record<string, string[]>;
+  /** Titles the AI has picked a different copy for this week. */
+  aiPicked?: Record<string, number>;
 }
 
 export interface QueueFix {
@@ -180,6 +188,8 @@ export interface DoctorDeps {
   maxTries: number;
   /** The AI helper's go at something the doctor has no rule for (when AUTO_AI_FALLBACK). */
   aiFix?: () => ((q: QueueFix) => Promise<FixOutcome | undefined>) | undefined;
+  /** The AI helper's go at choosing a different copy when a title keeps failing (AUTO_AI_FALLBACK). */
+  aiTask?: () => ((job: AiTask) => Promise<FixOutcome | undefined>) | undefined;
   now?: () => number;
 }
 
@@ -191,7 +201,7 @@ export class QueueDoctor {
   }
   private load(): QueueState {
     const s = this.d.store.kvGet<QueueState>(STATE_KEY);
-    return { seen: s?.seen ?? {}, tries: s?.tries ?? {}, gaveUp: s?.gaveUp ?? {} };
+    return { seen: s?.seen ?? {}, tries: s?.tries ?? {}, gaveUp: s?.gaveUp ?? {}, failed: s?.failed ?? {}, aiPicked: s?.aiPicked ?? {} };
   }
 
   async items(): Promise<QItem[]> {
@@ -217,9 +227,13 @@ export class QueueDoctor {
     for (const [k, ts] of Object.entries(st.tries)) {
       const recent = ts.filter((t) => now - t < WEEK);
       if (recent.length) st.tries[k] = recent;
-      else delete st.tries[k];
+      else {
+        delete st.tries[k];
+        delete st.failed![k];
+      }
     }
     for (const [k, t] of Object.entries(st.gaveUp)) if (now - t > WEEK) delete st.gaveUp[k];
+    for (const [k, t] of Object.entries(st.aiPicked!)) if (now - t > WEEK) delete st.aiPicked![k];
 
     for (const q of items) {
       const dx = diagnose(q, now, this.d.stallHours);
@@ -251,6 +265,39 @@ export class QueueDoctor {
 
       const tries = st.tries[title] ?? [];
       if (dx.kind !== "unknown" && tries.length >= this.d.maxTries) {
+        // Keeps failing: before giving up, the AI gets one go (a week) at choosing a clearly different copy.
+        const ai = this.d.aiTask?.();
+        if (ai && dx.kind === "drop" && dx.search && !st.aiPicked![title] && !st.gaveUp[title]) {
+          st.aiPicked![title] = now;
+          seen.did = "ai";
+          seen.at = now;
+          const failed = [...(st.failed![title] ?? []), q.release].slice(-8);
+          try {
+            await this.remove(q);
+          } catch (err) {
+            log.warn(`auto: queue doctor couldn't remove ${q.label} before asking the AI: ${(err as Error).message}`);
+          }
+          claim(claimKey(q), "queue doctor", 6 * HOUR);
+          const ref = q.tmdbId ? `movie/${q.tmdbId}` : q.showTmdbId ? `show/${q.showTmdbId}` : undefined;
+          const out = await ai({
+            key: `auto:pick:${title}`,
+            label: q.label,
+            by: "the queue doctor",
+            text: pickRelease({ label: q.label, ref, app: q.app.name, failed, tries: tries.length }),
+          }).catch(() => undefined);
+          if (out?.fixed) {
+            st.tries[title] = [];
+            fixed.push(
+              `🤖 **${q.label}** (${q.app.name}): kept failing (${tries.length} fixes this week), so the AI helper picked a different copy: ${out.summary}`,
+            );
+          } else {
+            st.gaveUp[title] = now;
+            ask.push(
+              `🛑 **${q.label}** (${q.app.name}): fixed ${tries.length} times this week and stuck again; the AI helper ${out ? `couldn't find a better copy: ${out.summary || "no luck"}` : "couldn't be reached"}. It needs a look.`,
+            );
+          }
+          continue;
+        }
         if (!st.gaveUp[title]) {
           st.gaveUp[title] = now;
           ask.push(
@@ -282,6 +329,7 @@ export class QueueDoctor {
           seen.did = "drop";
           seen.at = now;
           st.tries[title] = [...tries, now];
+          st.failed![title] = [...(st.failed![title] ?? []), q.release].slice(-8);
           claim(claimKey(q), "queue doctor", 6 * HOUR);
           fixed.push(
             dx.search

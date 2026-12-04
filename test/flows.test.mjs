@@ -524,6 +524,47 @@ test("/report files a Seerr issue and DMs the reporter when Seerr resolves it", 
   notifier.stop();
 });
 
+test("/report: the AI helper takes a first look, fixes what it can and tells the reporter, or leaves the admins its findings", async () => {
+  mock.state.issueStatus = 1;
+  const { registry, client, notifier, ctx } = setup();
+  const jobs = [];
+  let answer = { fixed: true, summary: "I found English subtitles for it; turn them on in the player." };
+  ctx.hooks.aiTask = async (job) => (jobs.push(job), answer);
+  const i = await slash(
+    registry,
+    "report",
+    null,
+    { title: "movie:604", problem: "subtitles", details: "no english subs", season: null, episode: null },
+    { userId: "u1" },
+  );
+  assert.match(i.last().content, /The AI helper is taking a first look/);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(jobs[0].key, "report:31");
+  assert.match(jobs[0].text, /Type: subtitles\. They said: "no english subs"[\s\S]*Its ref: movie\/604[\s\S]*fix_subtitles/);
+  // Fixed: they hear what was done (once), and the issue is commented on and resolved in Seerr.
+  assert.equal(client.dms.length, 1);
+  assert.match(client.dms[0].payload, /About the problem you reported with \*\*The Matrix Reloaded \(2003\)\*\*: I found English subtitles/);
+  assert.ok(mock.calls.some((c) => c.path === "/seerr/api/v1/issue/31/comment" && /Fixed by the AI helper/.test(c.body.message)));
+  assert.ok(mock.calls.some((c) => c.path === "/seerr/api/v1/issue/31/resolved"));
+  const { parseSeerr } = await import("../dist/webhooks/seerr.js");
+  notifier.publish(parseSeerr({ notification_type: "ISSUE_RESOLVED", issue: { issue_id: "31" } }));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(client.dms.length, 1, "no second 'marked fixed' DM");
+
+  // Not fixable: the admins get what it found; the reporter waits for them.
+  answer = { fixed: false, summary: "The audio is fine on the server; it's probably their TV's settings." };
+  client.sent.length = 0;
+  await slash(registry, "report", null, { title: "movie:604", problem: "audio", details: "no sound", season: null, episode: null }, { userId: "u2" });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(
+    client.sent.some((m) =>
+      /Report #31 on \*\*The Matrix Reloaded \(2003\)\*\* needs a look\. 🤖 The AI helper looked: The audio is fine/.test(m.payload.content ?? ""),
+    ),
+  );
+  assert.equal(client.dms.filter((d) => d.to === "u2").length, 0);
+  notifier.stop();
+});
+
 test("pings: welcome setup creates roles, buttons toggle them, announcements ping roles, music isn't gated", async () => {
   const { registry, client, roles, notifier, store } = setup();
   const { fakeGuild } = await import("./helpers.mjs");

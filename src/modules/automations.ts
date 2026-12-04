@@ -26,7 +26,8 @@ import { escapeHtml as esc, sizeLabel as gb } from "../core/util.js";
 import { alertAdmins, getOutbox, type AlertLevel } from "../notify/outbox.js";
 import { arrApps, video, type ArrApp } from "../auto/arr.js";
 import { Approvals, type Approval } from "../auto/approvals.js";
-import { BadFileCheck, replaceFile, type BadFile } from "../auto/badFiles.js";
+import { BadFileCheck, badFileFor, replaceFile, type BadFile } from "../auto/badFiles.js";
+import { parseVerdict, secondOpinion } from "../auto/aiJobs.js";
 import { HealthWatch } from "../auto/health.js";
 import { MissingFiller } from "../auto/missingFiller.js";
 import { QueueDoctor } from "../auto/queueDoctor.js";
@@ -124,8 +125,31 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
   }
 
   /** Adds a flagged file (once) and asks the admins everywhere. */
-  async function flag(f: BadFile): Promise<"new" | "known"> {
+  /**
+   * Adds a flagged file (once) and asks the admins everywhere. Unless `checked` (the AI or an
+   * admin already looked), the AI helper gives a second opinion first and can clear it.
+   */
+  async function flag(f: BadFile, opts: { checked?: boolean } = {}): Promise<"new" | "known" | "cleared"> {
     if (approvals.forFile(f)) return "known";
+    const ai = opts.checked ? undefined : ctx.hooks?.aiTask;
+    if (ai) {
+      const out = await ai({
+        key: `auto:check:${f.app}:${f.fileId}`,
+        label: f.label,
+        by: "the bad-file check",
+        text: secondOpinion({ label: f.label, ref: f.ref, problems: f.problems, release: f.release, size: gb(f.size) }),
+      }).catch(() => undefined);
+      const verdict = parseVerdict(out?.text);
+      if (verdict?.fine) {
+        log.info(`auto: the AI cleared ${f.label} (${f.problems.join("; ")}): ${verdict.why}`);
+        const text = `The bad-file check flagged it (${f.problems.join("; ")}), but the AI helper had a look and says it's fine: ${verdict.why}`;
+        const ch = await channel(logChannel());
+        await ch?.send({ content: truncate(`🤖 **${f.label}**: ${text}`, 2000), allowedMentions: { parse: [] } }).catch(() => undefined);
+        alertAdmins({ level: "info", title: `Not a bad file after all: ${f.label}`, text, source: "bad-file check" });
+        return "cleared";
+      }
+      if (verdict?.why) f = { ...f, problems: [...f.problems, `the AI helper agrees: ${verdict.why}`] };
+    }
     const a = approvals.create(f);
     const ch = await channel(askChannel());
     if (ch) {
@@ -252,9 +276,27 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
   // ---- the jobs -----------------------------------------------------------------------------
 
   const noVideo = vids.length ? undefined : "needs Radarr or Sonarr with an API key";
-  const doctor = new QueueDoctor({ apps, store, stallHours: cfg.auto.stallHours, maxTries: cfg.auto.maxTries, aiFix: () => ctx.hooks.queueFixer });
-  const badFiles = new BadFileCheck({ apps, store, languages: cfg.auto.languages, flag });
-  const filler = new MissingFiller({ apps: vids, store, perRun: cfg.auto.missingPerRun });
+  const doctor = new QueueDoctor({
+    apps,
+    store,
+    stallHours: cfg.auto.stallHours,
+    maxTries: cfg.auto.maxTries,
+    aiFix: () => ctx.hooks?.queueFixer,
+    aiTask: () => ctx.hooks?.aiTask,
+  });
+  const badFiles = new BadFileCheck({ apps, store, languages: cfg.auto.languages, flag: (f) => flag(f) });
+  const filler = new MissingFiller({ apps: vids, store, perRun: cfg.auto.missingPerRun, aiTask: () => ctx.hooks?.aiTask });
+
+  // The AI's flag_bad_file tool (admins, and /report triage): asks the admins straight away.
+  if (vids.length) {
+    (ctx.hooks ??= {}).flagBadFile = async (job) => {
+      const f = await badFileFor(apps, job.ref, job.season, job.episode, job.reason);
+      const out = await flag(f, { checked: true });
+      return out === "known"
+        ? `${f.label} is already waiting for an admin's OK to replace it.`
+        : `Asked the admins to OK replacing ${f.label} (${job.reason}). Nothing is deleted until one says yes.`;
+    };
+  }
   const health = new HealthWatch({ apps, plex: cfg.plex, store, diskMinGb: cfg.auto.diskMinGb });
   const jobs: AutoJob[] = [
     {

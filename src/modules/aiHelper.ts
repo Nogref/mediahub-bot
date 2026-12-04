@@ -53,6 +53,7 @@ import type { Payload, PostHandle } from "../ai/virtual.js";
 import { askPrompts } from "../ai/pointer.js";
 import type { Reply } from "../ai/format.js";
 import { fixQueueText, parseFix, type Asker } from "../ai/prompt.js";
+import { fixTools } from "../ai/fixTools.js";
 import { websiteGuild } from "../ai/webMember.js";
 import { getOutbox } from "../notify/outbox.js";
 import { repeat } from "../core/util.js";
@@ -225,6 +226,8 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
           return { plexUsername: rstore.link(id)?.plexUsername, name: member?.displayName };
         },
       }),
+      // Subtitles and "ask to replace this file", when those modules are running (they set the hooks first).
+      ...fixTools(ctx.hooks).filter((t) => (t.name === "fix_subtitles" ? ctx.hooks.subtitleFix : ctx.hooks.flagBadFile)),
     ];
     // (made before the tools, which name people)
     // What commands show on the website: saved cards; a request's tracker card is drawn from the tracker itself.
@@ -367,6 +370,25 @@ export function aiHelperModule(getHelp: () => HelpLine[], getRegistry: () => Reg
                 const ch = await sendableChannel(client, logChannelId);
                 if (!ch) return;
                 await channelOutlet(ch).reply([{ content: `🔧 The queue doctor asked me about **${q.label}**:` }, ...replies]);
+              },
+            );
+          }
+        : undefined;
+
+    // Other jobs from the automations and /report: same engine, their own instructions.
+    ctx.hooks.aiTask =
+      ai.stallFixes && cfg.auto.aiFallback
+        ? async (job) => {
+            await refreshModelTools().catch(() => undefined);
+            const logChannelId = logChannelOf(cfg);
+            log.info(`ai: ${job.by} asked me about ${job.label}`);
+            return helper.fix(
+              { label: job.label, text: job.text },
+              { key: job.key.slice(0, 200), userId: client.user?.id ?? "bot", name: job.by, logChannelId },
+              async (_conv, replies) => {
+                const ch = await sendableChannel(client, logChannelId);
+                if (!ch) return;
+                await channelOutlet(ch).reply([{ content: `🔧 ${job.by[0]!.toUpperCase()}${job.by.slice(1)} asked me about **${job.label}**:` }, ...replies]);
               },
             );
           }

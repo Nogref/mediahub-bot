@@ -195,6 +195,8 @@ export interface BadFile {
   downloadId?: string;
   release?: string;
   size: number;
+  /** The AI's ref for it (movie/438631, show/1399), when known. */
+  ref?: string;
 }
 
 interface BadState {
@@ -208,7 +210,7 @@ export interface BadFileDeps {
   store: Pick<Store, "kvGet" | "kvSet">;
   languages: string[];
   /** A file needs an admin's OK (the module posts it and keeps it). */
-  flag: (f: BadFile) => Promise<"new" | "known">;
+  flag: (f: BadFile) => Promise<"new" | "known" | "cleared">;
   now?: () => number;
 }
 
@@ -295,6 +297,7 @@ export class BadFileCheck {
           episodeIds: [h.episodeId],
           downloadId: h.downloadId ?? undefined,
           release: h.sourceTitle,
+          ref: h.series?.tmdbId ? `show/${h.series.tmdbId}` : undefined,
         });
       }
     }
@@ -361,4 +364,57 @@ export async function replaceFile(app: ArrApp, b: BadFile): Promise<string> {
   await app.api.call(app.key === "radarr" ? `/moviefile/${b.fileId}` : `/episodefile/${b.fileId}`, { method: "DELETE" });
   const searched = await searchFor(app, { movieId: b.movieId, episodeIds: b.episodeIds }).catch(() => false);
   return `Deleted the bad copy${blocked ? ", blocklisted that release" : ""}${searched ? " and searched for a better one" : ""}.${blocked ? "" : " (I couldn't find the grab behind it, so the same release could come back; I'll flag it again if it does.)"}`;
+}
+
+/**
+ * The file behind a title (a movie, or one episode), as a BadFile to ask about
+ * replacing: for the AI's flag_bad_file tool.
+ */
+export async function badFileFor(apps: ArrApp[], ref: string, season: number | undefined, episode: number | undefined, reason: string): Promise<BadFile> {
+  const m = /^(movie|show|tv|series)[/:](?:tmdb[/:])?(\d+)$/i.exec(ref.trim());
+  if (!m) throw new Error(`"${ref}" isn't a ref like movie/438631 or show/1399.`);
+  const tmdbId = Number(m[2]);
+  const movieRef = m[1]!.toLowerCase() === "movie";
+  const app = apps.find((a) => a.key === (movieRef ? "radarr" : "sonarr"));
+  if (!app) throw new Error(`${movieRef ? "Radarr" : "Sonarr"} isn't set up with an API key.`);
+  const lastImport = (hist: Json[], match: (h: Json) => boolean) =>
+    (Array.isArray(hist) ? hist : ((hist as Json).records ?? []))
+      .filter((h: Json) => h.eventType === "downloadFolderImported" && match(h))
+      .sort((x: Json, y: Json) => Date.parse(y.date) - Date.parse(x.date))[0];
+  if (movieRef) {
+    const movie = (await app.api.call<Json[]>(`/movie`, { query: { tmdbId } }))[0];
+    const file = movie?.movieFile;
+    if (!file) throw new Error("That movie has no file on the server.");
+    const h = lastImport(await app.api.call<Json[]>(`/history/movie`, { query: { movieId: movie.id } }).catch(() => []), () => true);
+    return {
+      app: "radarr",
+      label: labelFor(app, movie),
+      problems: [reason],
+      fileId: file.id,
+      movieId: movie.id,
+      downloadId: h?.downloadId ?? undefined,
+      release: file.sceneName || file.relativePath,
+      size: Number(file.size ?? 0),
+      ref: `movie/${tmdbId}`,
+    };
+  }
+  if (season === undefined || episode === undefined) throw new Error("For a show, give the season and episode.");
+  const show = (await app.api.call<Json[]>(`/series`)).find((x) => x.tmdbId === tmdbId);
+  if (!show) throw new Error("That show isn't on the server.");
+  const ep = (await app.api.call<Json[]>(`/episode`, { query: { seriesId: show.id } })).find((e) => e.seasonNumber === season && e.episodeNumber === episode);
+  if (!ep?.episodeFileId) throw new Error("That episode has no file on the server.");
+  const file = await app.api.call<Json>(`/episodefile/${ep.episodeFileId}`);
+  const h = lastImport(await app.api.call<Json[]>(`/history/series`, { query: { seriesId: show.id } }).catch(() => []), (x) => x.episodeId === ep.id);
+  return {
+    app: "sonarr",
+    label: labelFor(app, { series: show, episode: ep }),
+    problems: [reason],
+    fileId: file.id,
+    seriesId: show.id,
+    episodeIds: [ep.id],
+    downloadId: h?.downloadId ?? undefined,
+    release: file.sceneName || file.relativePath,
+    size: Number(file.size ?? 0),
+    ref: `show/${tmdbId}`,
+  };
 }

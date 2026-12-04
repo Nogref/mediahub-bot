@@ -401,7 +401,7 @@ export class AiHelper {
       await onWaiting(c, this.answer(c, r)).catch(() => undefined);
       return { fixed: false, waiting: true, summary: `it wants to ${this.answerAction(r.pending, c)} and is waiting for an admin's OK` };
     }
-    return parseFix(r.text);
+    return { ...parseFix(r.text), text: r.text };
   }
 
   private answerAction(p: ToolCall, c: Conversation): string {

@@ -12,6 +12,9 @@ import { IssueType, MediaStatus, type SeerrMediaType, type SeerrSearchResult } f
 import { askHelperRow } from "../ai/pointer.js";
 import { mention, pingable, isWebUser } from "../core/people.js";
 import { repeat } from "../core/util.js";
+import { reportTriage } from "../auto/aiJobs.js";
+import { alertAdmins } from "../notify/outbox.js";
+import { logChannelOf } from "../config.js";
 
 const PROBLEMS = [
   { name: "Video (picture, quality, wrong file)", value: "video" },
@@ -29,7 +32,8 @@ const label = (r: { title?: string; name?: string; releaseDate?: string; firstAi
   return `${r.title ?? r.name ?? "Untitled"}${y ? ` (${y})` : ""} · ${type === "movie" ? "Movie" : "Series"}`;
 };
 
-export const report: ModuleFactory = ({ services, store, cfg, client, notifier }) => {
+export const report: ModuleFactory = (ctx) => {
+  const { services, store, cfg, client, notifier } = ctx;
   const seerr = services.seerr;
   if (!seerr) return null;
   let stopSweep: (() => void) | undefined;
@@ -139,8 +143,57 @@ export const report: ModuleFactory = ({ services, store, cfg, client, notifier }
       (problem === "video" || problem === "audio") && (type === "movie" ? cfg.radarr?.apiKey : cfg.sonarr?.apiKey)
         ? "\n-# Tip: if the file itself is broken, `/redownload start` swaps in a fresh copy without waiting for an admin."
         : "";
-    await i.editReply(`📝 Reported **${truncate(title, 80)}**${where} to Seerr (issue #${issue.id}). I'll DM you when it's fixed.${link}${selfFix}`);
+    const triaging = Boolean(ctx.hooks?.aiTask);
+    await i.editReply(
+      `📝 Reported **${truncate(title, 80)}**${where} to Seerr (issue #${issue.id}). ${triaging ? "The AI helper is taking a first look, and you'll" : "You'll"} hear from me when it's fixed.${link}${selfFix}`,
+    );
     log.info(`report: ${i.user.id} opened Seerr issue #${issue.id} (${problem}) on ${title}`);
+    if (triaging)
+      void triage(issue.id, { title, ref: `${type === "movie" ? "movie" : "show"}/${tmdbId}`, problem, details, season, episode, userId: i.user.id });
+  }
+
+  /**
+   * The AI helper's first look at a new report (AUTO_AI_FALLBACK): fixes what it can (subtitles,
+   * a search) and resolves the issue, telling the reporter what it did; a bad file goes to the
+   * admins to OK a replacement; anything else is left for the admins with what it found.
+   */
+  async function triage(
+    issueId: number,
+    r: { title: string; ref: string; problem: string; details: string; season?: number; episode?: number; userId: string },
+  ) {
+    const out = await ctx.hooks
+      ?.aiTask?.({
+        key: `report:${issueId}`,
+        label: r.title,
+        by: "a report",
+        text: reportTriage({ label: r.title, ref: r.ref, problem: r.problem, details: r.details, season: r.season, episode: r.episode }),
+      })
+      .catch((err) => (log.warn(`report: the AI couldn't look at issue #${issueId}: ${(err as Error).message}`), undefined));
+    if (!out) return;
+    if (out.fixed) {
+      // Tell them what was done ourselves; then resolving the issue doesn't DM them a second time.
+      store.closeReport(issueId);
+      await dm(client, r.userId, `🔧 About the problem you reported with **${r.title}**: ${out.summary}`);
+      await seerr!.commentIssue(issueId, `Fixed by the AI helper: ${out.summary}`).catch(() => undefined);
+      await seerr!.resolveIssue(issueId).catch((err) => log.warn(`report: couldn't resolve issue #${issueId}: ${(err as Error).message}`));
+      log.info(`report: the AI fixed issue #${issueId} (${r.title}): ${out.summary}`);
+      return;
+    }
+    if (!out.summary) return;
+    await seerr!.commentIssue(issueId, `The AI helper looked: ${out.summary}`).catch(() => undefined);
+    alertAdmins({
+      level: "warn",
+      title: `Report needs a look: ${r.title}`,
+      text: `${mention(r.userId)} reported: "${truncate(r.details, 300)}"\n🤖 The AI helper looked: ${out.summary}`,
+      source: "report",
+    });
+    const ch = await sendableChannel(client, logChannelOf(cfg));
+    await ch
+      ?.send({
+        content: truncate(`📝 Report #${issueId} on **${r.title}** needs a look. 🤖 The AI helper looked: ${out.summary}`, 2000),
+        allowedMentions: { parse: [] },
+      })
+      .catch(() => undefined);
   }
 
   /** Catches resolutions when Seerr's webhook isn't configured. */

@@ -10,6 +10,7 @@ import { audioLanguages, BadFileCheck, inspect, replaceFile, runtimeSeconds } fr
 import { MissingFiller, backoff } from "../dist/auto/missingFiller.js";
 import { HealthWatch, arrProblems, diskProblems } from "../dist/auto/health.js";
 import { Approvals } from "../dist/auto/approvals.js";
+import { parseVerdict } from "../dist/auto/aiJobs.js";
 import { AutoRunner, claim, claimedBy } from "../dist/auto/runner.js";
 import { Outbox, noteFromPayload, discordText, mdHtml, setOutbox } from "../dist/notify/outbox.js";
 import { dm, setPersonalRelay } from "../dist/core/discord.js";
@@ -537,7 +538,7 @@ function moduleEnv(extra = {}) {
     bus: { on() {}, emit() {} },
   };
   const mod = automations(ctx);
-  return { cfg, store, client, mod, subs };
+  return { cfg, store, client, mod, subs, hooks: ctx.hooks };
 }
 
 function routesOf(mod) {
@@ -785,4 +786,118 @@ test("/notify: choose email or push, get a private topic, and a test", async () 
   assert.match(out.content, /don't have Discord DMs here/);
   setOutbox(undefined);
   o.stop();
+});
+
+// ---- the AI helper where the rules run out ---------------------------------------------------
+
+test("queue doctor: a title that keeps failing gets one AI pick of a different copy before the admins are asked", async () => {
+  reset();
+  let now = Date.now();
+  const store = new Store(tmpDir());
+  const jobs = [];
+  let answer = { fixed: true, summary: "grabbed the usenet copy from another group." };
+  const doctor = new QueueDoctor({ apps: appsFor(), store, stallHours: 6, maxTries: 2, now: () => now, aiTask: () => async (j) => (jobs.push(j), answer) });
+  const failOnce = async (n) => {
+    S.radarr.queue = [qRec({ id: 20 + n, downloadId: `F${n}`, title: `Dune.2021.BAD-${n}`, trackedDownloadState: "failed" })];
+    await doctor.run();
+    now += 16 * 60_000;
+    const out = await doctor.run();
+    now += 60_000;
+    return out;
+  };
+  await failOnce(0);
+  await failOnce(1);
+  const r = await failOnce(2);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].by, "the queue doctor");
+  assert.match(
+    jobs[0].text,
+    /removed a failed or stalled download for it 2 times[\s\S]*"Dune\.2021\.BAD-0", "Dune\.2021\.BAD-1", "Dune\.2021\.BAD-2"[\s\S]*Its ref: movie\/438631[\s\S]*list_releases/,
+  );
+  assert.ok(calls("DELETE", "/radarr/api/v3/queue/22").length, "the failing download was removed first");
+  assert.match(r.lines.join(), /🤖 \*\*Dune \(2021\)\*\*.*picked a different copy: grabbed the usenet copy/);
+  // It counts as a fresh start; if it keeps failing after that, the admins hear (no second AI pick this week).
+  answer = { fixed: false, summary: "nothing else out there." };
+  await failOnce(3);
+  await failOnce(4);
+  const last = await failOnce(5);
+  assert.equal(jobs.length, 1);
+  assert.match(last.lines.join(), /🛑 \*\*Dune \(2021\)\*\*.*fixed 2 times this week.*stopped/);
+});
+
+test("missing search: after 4 empty searches the AI looks for a setup problem, once a month per show", async () => {
+  reset();
+  let now = Date.now();
+  const store = new Store(tmpDir());
+  const jobs = [];
+  S.sonarr.missing = [101, 102].map((id) => ({
+    id,
+    seriesId: 9,
+    seasonNumber: 1,
+    episodeNumber: id - 100,
+    airDateUtc: iso(now - 90 * DAY),
+    monitored: true,
+    series: { title: "Anime Show", tmdbId: 777 },
+  }));
+  const filler = new MissingFiller({
+    apps: appsFor().slice(0, 2),
+    store,
+    perRun: 10,
+    now: () => now,
+    aiTask: () => async (j) => (
+      jobs.push(j),
+      { fixed: true, summary: "its series type was Standard but releases use absolute numbering; set it to Anime and searched." }
+    ),
+  });
+  let r;
+  for (let n = 0; n < 4; n++) {
+    r = await filler.run();
+    now += 8 * DAY;
+  }
+  assert.equal(jobs.length, 1, "one look for the whole show");
+  assert.match(jobs[0].text, /searching for \*\*Anime Show \(e\.g\. Anime Show · S01E01\)\*\* 4 times over 24 days[\s\S]*Its ref: show\/777[\s\S]*series type/);
+  assert.match(r.lines.join("\n"), /🤖 \*\*Anime Show\*\* never turned up, so the AI helper looked: its series type/);
+  await filler.run();
+  assert.equal(jobs.length, 1, "not again within a month");
+});
+
+test("bad files: the AI gives a second opinion (and can clear a flag); the AI's flag_bad_file asks the admins directly", async () => {
+  reset();
+  const env = moduleEnv({ publicUrl: undefined });
+  const jobs = [];
+  let verdict = "VERDICT: fine - it's the theatrical cut, which really is 52 minutes shorter.";
+  env.mod.flag; // the hook is set when the module is made
+  const ctxHooks = env.hooks;
+  ctxHooks.aiTask = async (j) => (jobs.push(j), { fixed: false, summary: "", text: `Checked it.\n${verdict}` });
+  const file = {
+    app: "radarr",
+    label: "Dune (2021)",
+    problems: ["it's only 104 min long, but the movie runs 2 h 36 min (cut off, or a sample?)"],
+    fileId: 70,
+    movieId: 7,
+    ref: "movie/438631",
+    release: "Dune.2021.Theatrical",
+    size: 8e9,
+  };
+  assert.equal(await env.mod.flag(file), "cleared");
+  assert.equal(env.mod.approvals.pending().length, 0);
+  assert.match(jobs[0].text, /flagged the copy of \*\*Dune \(2021\)\*\*[\s\S]*Its ref: movie\/438631[\s\S]*VERDICT/);
+  assert.ok(env.client.sent.some((m) => /AI helper had a look and says it's fine: it's the theatrical cut/.test(m.payload.content ?? "")));
+  verdict = "VERDICT: bad - the audio track is German only.";
+  assert.equal(await env.mod.flag({ ...file, fileId: 71 }), "new");
+  assert.match(env.mod.approvals.pending()[0].file.problems.at(-1), /the AI helper agrees: the audio track is German only/);
+
+  // flag_bad_file (the AI, e.g. from a /report): no second opinion, straight to the admins.
+  S.radarr.movies["7"] = { id: 7, title: "Heat", year: 1995, tmdbId: 949, movieFile: { id: 90, size: 5e9, sceneName: "Heat.1995.GERMAN" } };
+  S.radarr.histMovie = [{ id: 5, eventType: "downloadFolderImported", downloadId: "HDL", date: iso(Date.now()) }];
+  const before = jobs.length;
+  const said = await ctxHooks.flagBadFile({ ref: "movie/949", reason: "only has German audio" });
+  assert.match(said, /Asked the admins to OK replacing Heat \(1995\)/);
+  assert.equal(jobs.length, before);
+  const a = env.mod.approvals.pending().find((x) => x.file.fileId === 90);
+  assert.deepEqual([a.file.downloadId, a.file.problems], ["HDL", ["only has German audio"]]);
+  assert.match(await ctxHooks.flagBadFile({ ref: "movie/949", reason: "again" }), /already waiting/);
+
+  assert.deepEqual(parseVerdict("blah\n**VERDICT: fine** — ok"), { fine: true, why: "ok" });
+  assert.equal(parseVerdict("no verdict here"), undefined);
 });

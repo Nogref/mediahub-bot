@@ -237,6 +237,27 @@ export const subtitles: ModuleFactory = (ctx) => {
     }
   }
 
+  // The AI's fix_subtitles tool (admins, and /report triage): the same fixes, by ref.
+  (ctx.hooks ??= {}).subtitleFix = async (job) => {
+    const m = /^(movie|show|tv|series)[/:](?:tmdb[/:])?(\d+)$/i.exec(job.ref.trim());
+    if (!m) throw new SubError(`"${job.ref}" isn't a ref like movie/438631 or show/1399.`);
+    const tmdbId = Number(m[2]);
+    let pick: string;
+    if (m[1]!.toLowerCase() === "movie") {
+      const movie = adapters.radarr ? (await adapters.radarr.api.call<Json[]>(`/movie`, { query: { tmdbId } }))[0] : undefined;
+      if (!movie) throw new SubError("That movie isn't on the server.");
+      pick = `m:${movie.id}`;
+    } else {
+      const show = adapters.sonarr ? (await adapters.sonarr.api.call<Json[]>(`/series`)).find((x) => x.tmdbId === tmdbId) : undefined;
+      if (!show) throw new SubError("That show isn't on the server.");
+      pick = `s:${show.id}`;
+    }
+    const t = await resolve(pick, job.season, job.episode);
+    const result = await act(t, job.problem, await langOf(job.language));
+    log.info(`subtitles: the AI fixed ${t.label} (${job.problem}): ${result.slice(0, 120)}`);
+    return `${t.label}: ${result}`;
+  };
+
   return {
     name: "subtitles",
     commands: [

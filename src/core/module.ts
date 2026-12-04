@@ -44,6 +44,29 @@ export interface FixOutcome {
   /** For the member when fixed, for the admins when not. */
   summary: string;
   waiting?: boolean;
+  /** The AI's whole answer (for callers that ask for their own verdict line). */
+  text?: string;
+}
+
+/** A job for the AI helper from the automations or /report (see Hooks.aiTask). */
+export interface AiTask {
+  /** Unique per job, e.g. "auto:pick:radarr:12" (its conversation in Open WebUI). */
+  key: string;
+  /** What it's about, e.g. "Dune (2021)". */
+  label: string;
+  /** Who asked, for the log: "the queue doctor", "a report"… */
+  by: string;
+  /** The instructions. */
+  text: string;
+}
+
+/** Fix a title's subtitles (Bazarr), by ref (movie/438631, show/1399). */
+export interface SubtitleFix {
+  ref: string;
+  season?: number;
+  episode?: number;
+  problem: "missing" | "wrong" | "sync";
+  language?: string;
 }
 
 export interface Hooks {
@@ -53,6 +76,12 @@ export interface Hooks {
   refreshTracker?: (requestId: number) => void;
   /** The AI helper: have a go at a stuck download the queue doctor has no rule for. */
   queueFixer?: (q: QueueFix) => Promise<FixOutcome | undefined>;
+  /** The AI helper: any other job from the automations or /report (AUTO_AI_FALLBACK). */
+  aiTask?: (job: AiTask) => Promise<FixOutcome | undefined>;
+  /** The subtitles module: fix a title's subtitles (for the AI's fix_subtitles tool). Returns what happened. */
+  subtitleFix?: (job: SubtitleFix) => Promise<string>;
+  /** The automations: ask the admins to OK replacing a file (for the AI's flag_bad_file tool). Returns what happened. */
+  flagBadFile?: (job: { ref: string; season?: number; episode?: number; reason: string }) => Promise<string>;
 }
 
 interface CommandBase {

@@ -104,6 +104,11 @@ export async function startMock() {
     }
     if (p === "/seerr/api/v1/request/77") return send(200, { id: 77, status: 2, media: { status: 5 } });
     if (p === "/seerr/api/v1/issue" && m === "POST") return send(201, { id: 31 });
+    if (p === "/seerr/api/v1/issue/31/comment" && m === "POST") return send(201, { id: 1 });
+    if (p === "/seerr/api/v1/issue/31/resolved" && m === "POST") {
+      state.issueStatus = 2;
+      return send(200, { id: 31, status: 2 });
+    }
     if (p === "/seerr/api/v1/issue/31") return send(200, { id: 31, status: state.issueStatus ?? 1 });
     if (p === "/seerr/api/v1/request/count") return send(200, { total: 12, movie: 8, tv: 4, pending: 0, approved: 12 });
     if (p === "/seerr/api/v1/user") return send(200, { results: [{ id: 1 }, { id: 2 }] });
