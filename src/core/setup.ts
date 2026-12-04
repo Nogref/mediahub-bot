@@ -47,6 +47,6 @@ export function registrationHint(code: number | undefined, applicationId: string
     case 30032:
       return "Too many commands in this server for this bot (limit 100).";
     default:
-      return "Check the error above; the README's Troubleshooting section lists common fixes.";
+      return "Check the error above; docs/troubleshooting.md in the bot's repository lists common fixes.";
   }
 }

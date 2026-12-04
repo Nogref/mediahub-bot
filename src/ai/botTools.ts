@@ -14,7 +14,11 @@
  * On the Open WebUI website itself (a chat that isn't a Discord conversation)
  * the person is found by the X-OpenWebUI-User-Id header: an account an admin
  * linked to a Discord member (/admin web link) gets that member's tools and
- * powers; any other account gets the look-up tools only.
+ * powers; accounts let in with /admin web access act as themselves
+ * ("web:<account>", through a stand-in member); any other account gets the
+ * look-up tools only. What a command shows becomes a card in the chat (an MCP
+ * App: cardApp.ts draws it, webCards.ts keeps it, and taps come back through
+ * resources/read so Open WebUI doesn't ask "allow this tool?" for each one).
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Router } from "express";

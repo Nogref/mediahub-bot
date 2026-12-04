@@ -1,4 +1,8 @@
-/** Discord helpers shared by modules: admin checks, safe replies, colors, formatting. */
+/**
+ * Discord helpers shared by modules: admin checks, safe replies, colours,
+ * formatting, channels to post in, and dm(), the one way to send someone a
+ * personal update (Discord DM, or email / push through the outbox).
+ */
 import {
   DiscordAPIError,
   MessageFlags,

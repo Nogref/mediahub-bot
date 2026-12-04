@@ -1,9 +1,11 @@
 /**
- * Small-state store on the mounted /data volume.
+ * Small-state store on the mounted /data volume (SQLite, bot.db).
  *
- * Holds only what the bot itself needs to remember: the status-board message,
- * who asked for what (so we can @ them when it lands), invite nicknames and the
- * last known up/down state per service. No user management lives here.
+ * Holds only what the bot itself needs to remember: who asked for what (so
+ * they hear when it lands), invite nicknames, /report issues, Aurral accounts,
+ * the last known up/down state per service, and a key/value table for settings
+ * and small state. Feature stores (trackers, redownloads, website cards…) add
+ * their own tables through `sql`. docs/development.md lists them all.
  */
 import Database from "better-sqlite3";
 import fs from "node:fs";

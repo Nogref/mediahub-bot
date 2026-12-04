@@ -1,4 +1,8 @@
-/** Express server for inbound webhooks plus a /healthz endpoint for Docker. */
+/**
+ * The bot's web server (WEBHOOK_PORT): /healthz for Docker, plus whatever the
+ * modules mount: /webhook/:service, the AI tools at /mcp, and the approve links
+ * at /auto/approve.
+ */
 import express, { Router } from "express";
 import type { Server } from "node:http";
 import type { Client } from "discord.js";

@@ -1,6 +1,6 @@
 /**
  * Tautulli → Settings → Notification Agents → Webhook, using the JSON body from
- * the README. "Recently added" becomes a media event; server up/down become alerts.
+ * docs/webhooks.md. "Recently added" becomes a media event; server up/down become alerts.
  * Every playback event (play, resume, pause, stop, …) is ignored on purpose.
  */
 import { keys, str, toInt, type InboundEvent, type MediaEvent } from "../notify/events.js";

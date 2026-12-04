@@ -49,8 +49,7 @@ export function notifySettings(ctx: AppContext): ReturnType<ModuleFactory> {
     const o = outbox();
     if (!o || (!o.emailOn && !o.pushOn)) {
       return void (await i.editReply({
-        content:
-          "Updates come by Discord DM here: email and phone push aren't set up on this server yet. (An admin can add them: see the README's Notifications section.)",
+        content: "Updates come by Discord DM here: email and phone push aren't set up on this server yet. (An admin can add them: see docs/notifications.md.)",
       }));
     }
     const me = i.user.id;
@@ -113,7 +112,7 @@ export function notifySettings(ctx: AppContext): ReturnType<ModuleFactory> {
     const { emailLevel, pushLevel, digestMinutes } = ctx.cfg.alerts;
     const lines = [
       `**Discord:** ${ctx.cfg.channels.admin || ctx.cfg.channels.redownloadLog ? "the admin / log channel" : discordOn ? "no admin channel set (`/setup channels`)" : "off (running without Discord)"}`,
-      ...(where.length ? where.map((w) => `**Also:** ${w}`) : ["**Email / push:** not set up (see SMTP_* / ADMIN_EMAIL and NTFY_* in the README)."]),
+      ...(where.length ? where.map((w) => `**Also:** ${w}`) : ["**Email / push:** not set up (see SMTP_*, ADMIN_EMAIL and NTFY_* in docs/notifications.md)."]),
       `-# Email gets ${emailLevel === "info" ? "everything" : `${emailLevel} and up`}, gathered every ${digestMinutes || "0"} min · push gets ${pushLevel} and up · anything waiting for your OK goes out at once.`,
     ];
     if (i.options.getBoolean("test") && o) {

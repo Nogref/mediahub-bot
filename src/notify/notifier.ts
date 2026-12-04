@@ -1,6 +1,9 @@
 /**
- * Batches inbound events per channel, dedupes them, @-mentions requesters and
- * posts one message per channel per window (NOTIFY_BATCH_SECONDS, default 60).
+ * Where webhook events go. Media events (new on Plex) are batched per channel,
+ * deduped and posted as one message per window (NOTIFY_BATCH_SECONDS, default
+ * 60) while announcements are on. Alerts go to the admin channel and, through
+ * the outbox, by email / push. Modules can listen in (subscribe) or hide
+ * alerts they report better themselves (addAlertFilter).
  */
 import type { Client, EmbedBuilder, SendableChannels } from "discord.js";
 import type { Config } from "../config.js";

@@ -86,7 +86,7 @@ export interface Config {
   auto: AutoConfig;
   /** plex.tv base URL (only overridden in tests). */
   plexTvUrl: string;
-  /** Present in the requested env contract; no feature reads it yet (see README). */
+  /** Present in the requested env contract; no feature reads it yet (see docs/troubleshooting.md, "Not used"). */
   promoteSecret?: string;
 }
 

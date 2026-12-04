@@ -16,7 +16,7 @@ RUN npm run build && npm prune --omit=dev
 # ---- runtime ------------------------------------------------------------------
 FROM node:24-bookworm-slim
 LABEL org.opencontainers.image.title="mediahub-bot" \
-      org.opencontainers.image.description="Discord bot for a Plex/Seerr/Lidarr/Aurral/Wizarr media stack" \
+      org.opencontainers.image.description="Helper for a Plex media stack on Discord, Open WebUI, email and push: requests, trackers, automations" \
       org.opencontainers.image.licenses="MIT"
 ENV NODE_ENV=production \
     DATA_DIR=/data \

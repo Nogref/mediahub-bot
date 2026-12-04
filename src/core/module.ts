@@ -2,7 +2,7 @@
  * The module contract. Every feature is a factory in src/modules/ that returns
  * a BotModule (or null when its env vars are missing). The registry merges
  * what modules contribute; deleting a module file and its line in
- * src/modules/index.ts removes the feature cleanly.
+ * src/modules/index.ts removes the feature cleanly. See docs/development.md.
  */
 import type {
   AutocompleteInteraction,

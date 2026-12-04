@@ -1,5 +1,5 @@
 /**
- * Aurral → Settings → Notifications → Webhooks, with the JSON body from the README.
+ * Aurral → Settings → Notifications → Webhooks, with the JSON body from docs/webhooks.md.
  * "Request available" means the album is downloaded and playable in Aurral.
  */
 import { keys, str, type InboundEvent } from "../notify/events.js";

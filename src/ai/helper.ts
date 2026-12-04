@@ -1,9 +1,11 @@
 /**
- * The AI helper's engine: one conversation per DM, /ask user or private
- * thread, each backed by a chat in Open WebUI. Turns in a conversation run
+ * The AI helper's engine for Discord: one conversation per DM, /ask user or
+ * private thread (plus the background fixers for stuck requests and the queue
+ * doctor), each backed by a chat in Open WebUI. Turns in a conversation run
  * one at a time; across conversations at most AI_MAX_PARALLEL run at once.
  * Where the answer goes (a DM, a thread, an ephemeral reply) is the caller's
- * business, through an Outlet.
+ * business, through an Outlet. Website chats don't come through here: Open
+ * WebUI runs those itself and calls the bot's tools (botTools.ts).
  */
 import type { Config } from "../config.js";
 import type { Store } from "../core/db.js";

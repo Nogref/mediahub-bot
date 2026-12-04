@@ -1,7 +1,7 @@
 {
   "name": "mediahub-bot",
   "version": "1.0.0",
-  "description": "Self-hosted Discord bot for a Plex/Seerr/Lidarr/Aurral/Wizarr media stack: requests, notifications, status board and invites.",
+  "description": "Self-hosted helper for a Plex + Seerr + Radarr/Sonarr + Lidarr/Aurral + Wizarr stack, on Discord, the Open WebUI website, email and phone push: requests with live trackers, automations that fix stuck downloads and bad files, a status board and invites.",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -14,7 +14,7 @@
     "start": "node dist/index.js",
     "test": "npm run build && node --test \"test/*.test.mjs\"",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.mjs\" \"scripts/**/*.mjs\"",
-    "lint": "tsc -p tsconfig.json --noEmit && prettier --check \"src/**/*.ts\" \"test/**/*.mjs\" \"scripts/**/*.mjs\" && node scripts/gen-unraid-template.mjs --check"
+    "lint": "tsc -p tsconfig.json --noEmit && prettier --check \"src/**/*.ts\" \"test/**/*.mjs\" \"scripts/**/*.mjs\" && node scripts/gen-unraid-template.mjs --check && node scripts/check-docs.mjs"
   },
   "license": "MIT",
   "dependencies": {
