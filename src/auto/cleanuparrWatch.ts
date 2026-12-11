@@ -91,7 +91,7 @@ export class CleanuparrWatch {
           log.debug(`auto: cleanuparr: ${app.name} history for ${id} failed: ${(err as Error).message}`);
           return undefined;
         });
-        const recs: Json[] = (res?.records ?? (Array.isArray(res) ? res : [])).filter((r: Json) => !r.downloadId || lower(r.downloadId) === lower(id));
+        const recs: Json[] = (res?.records ?? (Array.isArray(res) ? res : [])).filter((r: Json) => lower(r.downloadId) === lower(id));
         if (!recs.length) continue;
         const first = recs[0];
         if (app.key === "radarr") {
