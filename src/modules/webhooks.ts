@@ -1,6 +1,10 @@
 /**
  * POST /webhook/:service: inbound notifications from Seerr, Tautulli, Radarr,
- * Sonarr, Lidarr and Aurral, handed to the batching notifier.
+ * Sonarr, Lidarr, Aurral and Cleanuparr, handed to the batching notifier.
+ *
+ * Senders that can only talk to a notification server get that server's path too:
+ * /webhook/:service/message?token=… (Gotify) and /webhook/:service/notify/:key
+ * (Apprise's API, the key standing in for the secret). Cleanuparr uses these.
  */
 import type { Request, Response } from "express";
 import { timingSafeEqual } from "node:crypto";
@@ -15,6 +19,8 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 function presentedSecret(req: Request): string | undefined {
+  // Apprise's API puts its key in the path: /notify/<key>.
+  if (typeof req.params.key === "string" && req.params.key) return req.params.key;
   const q = req.query.secret ?? req.query.token;
   if (typeof q === "string") return q;
   const h = req.get("x-webhook-secret");
@@ -30,7 +36,7 @@ export const webhooks: ModuleFactory = ({ cfg, notifier }) => {
   return {
     name: "webhooks",
     routes: (router) => {
-      router.post("/webhook/:service", (req: Request, res: Response) => {
+      const handle = (req: Request, res: Response) => {
         const service = String(req.params.service).toLowerCase();
         const parse = webhookParsers[service];
         if (!parse) {
@@ -63,13 +69,18 @@ export const webhooks: ModuleFactory = ({ cfg, notifier }) => {
         try {
           const events = parse(body);
           log.debug(`webhook: ${service} → ${events.length} event(s)`);
+          if (!events.length && service === "cleanuparr")
+            log.info(`webhook: cleanuparr sent something the bot didn't recognise: ${JSON.stringify(body).slice(0, 300)}`);
           if (events.length) notifier.publish(events);
           res.status(200).json({ ok: true, accepted: events.length });
         } catch (err) {
           log.error(`webhook: ${service} payload could not be handled`, err);
           res.status(422).json({ error: "payload not understood" });
         }
-      });
+      };
+      router.post("/webhook/:service", handle);
+      router.post("/webhook/:service/message", handle); // as a Gotify server
+      router.post("/webhook/:service/notify/:key", handle); // as an Apprise API server
     },
   };
 };

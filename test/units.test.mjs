@@ -349,3 +349,60 @@ test("people: website people are named, never @mentioned, pinged or DMed", async
   );
   assert.equal(fetched, false);
 });
+
+// ---- Cleanuparr ---------------------------------------------------------------------------------
+
+test("Cleanuparr: Gotify, Apprise and Discord-shaped notifications all read the same; removals alert, strikes don't", async () => {
+  const { parseCleanuparr, cleanuparrEvent, readCleanuparr } = await import("../dist/webhooks/cleanuparr.js");
+  // Exactly what Cleanuparr's Gotify provider sends: description, then "**Key:** value" paragraphs.
+  const gotify = {
+    title: "Deleting item from queue with reason: FailedImport",
+    message:
+      "Dune.Part.Two.2024.1080p.WEB-DL.x264-GRP\n\n**Reason:** FailedImport\n\n**Removed from client?:** True\n\n**Hash:** abcdef0123\n\n**Instance type:** Radarr\n\n**Url:** http://radarr:7878/",
+    priority: 5,
+    extras: { "client::display": { contentType: "text/markdown" } },
+  };
+  const evs = parseCleanuparr(gotify);
+  assert.equal(evs.length, 2);
+  const [ev, alert] = evs;
+  assert.equal(ev.type, "cleanuparr");
+  assert.equal(ev.kind, "removed");
+  assert.equal(ev.reason, "FailedImport");
+  assert.equal(ev.item, "Dune.Part.Two.2024.1080p.WEB-DL.x264-GRP");
+  assert.equal(ev.hash, "abcdef0123");
+  assert.equal(ev.app, "radarr");
+  assert.equal(ev.removedFromClient, true);
+  assert.equal(alert.type, "alert");
+  assert.match(alert.title, /Cleanuparr removed Dune\.Part\.Two.*\(Radarr\)/);
+  assert.match(alert.message, /couldn't be imported/);
+
+  // Apprise (API mode): "Key: value" lines; a release name with a colon stays the description.
+  const apprise = {
+    title: "Strike received with reason: Stalled",
+    body: "Show: The Return S01E02 1080p\n\nStrike type: Stalled\nStrike count: 2\nHash: FFEE\nInstance type: Sonarr\nUrl: http://sonarr:8989/\nRule name: Public\n",
+    type: "warning",
+    format: "text",
+  };
+  const strike = cleanuparrEvent(apprise);
+  assert.equal(strike.kind, "strike");
+  assert.equal(strike.item, "Show: The Return S01E02 1080p");
+  assert.equal(strike.strikes, 2);
+  assert.equal(strike.hash, "ffee");
+  assert.equal(strike.app, "sonarr");
+  assert.equal(strike.fields["rule name"], "Public");
+  assert.equal(parseCleanuparr(apprise).length, 1, "strikes are acted on, not posted");
+
+  // Discord's embed shape.
+  const discord = readCleanuparr({
+    embeds: [{ title: "Imported a download the arr had blocked", description: "X.Release", fields: [{ name: "Hash", value: "aa" }] }],
+  });
+  assert.deepEqual(discord, { title: "Imported a download the arr had blocked", description: "X.Release", fields: { hash: "aa" } });
+  assert.match(parseCleanuparr({ embeds: [discord && { ...discord, fields: [] }] })[1].title, /Cleanuparr imported X\.Release/);
+
+  // The Test button, and things it doesn't know.
+  const test1 = parseCleanuparr({ title: "Test Notification from Cleanuparr", message: "This is a test notification.\n\n**Provider type:** Gotify" });
+  assert.equal(test1[0].kind, "test");
+  assert.match(test1[1].title, /Cleanuparr is connected/);
+  assert.deepEqual(parseCleanuparr({ hello: "world" }), []);
+  assert.equal(cleanuparrEvent({ title: "Something new", message: "x" }).kind, "other");
+});

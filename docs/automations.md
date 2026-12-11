@@ -25,6 +25,17 @@ Every 10 minutes it looks over *everything* in Radarr's and Sonarr's download qu
 - **Anything else**: the [AI helper](ai-helper.md) gets one go first (`AUTO_AI_FALLBACK`), otherwise you get one note saying it needs a look.
 - After `AUTO_MAX_TRIES` (3) fixes of the same title in a week, that title clearly keeps getting bad copies: the AI helper gets one go that week at choosing a clearly different one (another release group, usenet instead of torrent, a sensible size), told which releases failed. If it can't, or it fails again, the doctor stops and asks you, so a title that keeps failing can't loop forever. It never touches files in the library, and it coordinates with the request trackers' own stall fixer so they don't both act on one title.
 
+## Working with Cleanuparr
+
+If [Cleanuparr](https://github.com/Cleanuparr/Cleanuparr) cleans your download queue, let it, and turn the queue doctor off (`AUTO_QUEUE_DOCTOR=false`, or `/admin auto off which:Queue doctor`). It talks to the download client directly, so it knows which torrents are private (and can leave them alone), strikes downloads over time and blocks malware file by file. Two tools fixing one queue would act on the same downloads; the bot warns in its log at start-up if both are on.
+
+[Point Cleanuparr at the bot](webhooks.md#cleanuparr-if-it-cleans-your-queue) and it listens instead of fixing:
+- **A download removed** (failed import, stalled, malware…): the bot works out which movie or episodes it was for from Radarr/Sonarr's history, and the request tracker tells the member the copy was a dud and another is being found (at most twice a day), instead of looking stuck. You get one admin notice with the reason.
+- **The same title removed `AUTO_MAX_TRIES` (3) times in a week**: the [AI helper](ai-helper.md) gets one go that week at grabbing a clearly different copy, told which releases failed. If it can't, or it keeps failing, you're asked to have a look, once.
+- **Strikes**: nothing is posted, but the title counts as being looked after for a couple of hours, so the request tracker's stall fixer waits.
+
+The bot never removes, blocklists or searches anything for Cleanuparr's events: Cleanuparr has already done that (with its replacement search on).
+
 ## Bad-file check
 
 After each import (Radarr/Sonarr webhooks trigger it, and it sweeps the import history every 30 minutes), it flags copies that are clearly wrong:
@@ -56,7 +67,7 @@ Rules come first; the [AI helper](ai-helper.md) only gets a job where they run o
 | When | What it does |
 |---|---|
 | A download the queue doctor has no rule for | One go at fixing it; otherwise you get a note |
-| A title the doctor has fixed `AUTO_MAX_TRIES` times this week | Picks a clearly different copy |
+| A title the doctor has fixed, or Cleanuparr has removed, `AUTO_MAX_TRIES` times this week | Picks a clearly different copy |
 | A title the missing search has tried 4+ times | Looks for a setup problem, fixes what's safe |
 | A file the bad-file check flags | Second opinion before you're asked |
 | A new [`/report`](features.md#requests-and-report) | First look: fixes subtitles, searches, or flags a bad file for your OK; otherwise leaves you what it found |

@@ -46,6 +46,8 @@ export interface RqTracker {
   errorCount?: number;
   /** The AI helper's attempt to unstick it (once per request). */
   aiFix?: { at: number; fixed?: boolean; summary?: string; running?: boolean };
+  /** When the requester was last told a bad copy was thrown out (Cleanuparr), so it's said at most twice a day. */
+  retryNoteAt?: number;
 }
 
 export class RequestTrackerStore {

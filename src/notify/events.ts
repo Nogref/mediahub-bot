@@ -49,7 +49,33 @@ export interface IssueEvent {
   dedupeKey: string;
 }
 
-export type InboundEvent = MediaEvent | AlertEvent | IssueEvent;
+export type CleanuparrKind = "strike" | "removed" | "forceImported" | "cleaned" | "stopped" | "category" | "search" | "grabbed" | "seeker" | "test" | "other";
+
+/**
+ * What Cleanuparr did (webhooks/cleanuparr.ts), for the automations and request trackers
+ * to act on. Never posted itself; the parser adds an alert for what admins should hear.
+ */
+export interface CleanuparrEvent {
+  type: "cleanuparr";
+  source: "cleanuparr";
+  kind: CleanuparrKind;
+  /** Cleanuparr's reason or strike type: Stalled, FailedImport, AtLeastOneFileBlocked… */
+  reason?: string;
+  /** The release name (the queue item's title). */
+  item: string;
+  /** The download's hash, lower case (the arr's downloadId, in any case). */
+  hash?: string;
+  app?: "radarr" | "sonarr" | "lidarr";
+  strikes?: number;
+  removedFromClient?: boolean;
+  /** Cleanuparr's own title line. */
+  title: string;
+  /** Every field it sent, keys in lower case. */
+  fields: Record<string, string>;
+  dedupeKey: string;
+}
+
+export type InboundEvent = MediaEvent | AlertEvent | IssueEvent | CleanuparrEvent;
 
 /** Stable dedupe keys so Radarr, Seerr and Tautulli reports of one movie collapse into one line. */
 export const keys = {

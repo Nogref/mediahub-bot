@@ -443,3 +443,23 @@ test("AI: an admin approving the AI's fix later tells the member", async () => {
   assert.match(texts(env.client).at(-1), /🔧 \*\*Alien \(1979\)\*\* was stuck, so we took a look: we removed a broken download and grabbed a new copy\./);
   assert.equal(env.tstore.get(id).stalledAt, undefined);
 });
+
+test("Cleanuparr threw out a bad copy: the tracker isn't stuck, and the member hears at most twice a day", async () => {
+  const env = setup();
+  const id = movie(env.store);
+  await env.engine.track(id);
+  env.tstore.save({ ...env.tstore.get(id), state: "stalled", stalledAt: Date.now() - HOUR, lastActivityAt: Date.now() - 2 * DAY });
+  env.bus.emit("download-replacing", { match: { kind: "movie", tmdbId: 348 }, label: "Alien (1979)" });
+  await new Promise((r) => setTimeout(r, 300));
+  const t = env.tstore.get(id);
+  assert.notEqual(t.state, "stalled");
+  assert.ok(Date.now() - t.lastActivityAt < HOUR, "the stall clock restarted");
+  const said = texts(env.client).filter((x) => /turned out to be a dud/.test(x));
+  assert.equal(said.length, 1);
+  assert.match(said[0], /Alien \(1979\)/);
+  assert.doesNotMatch(said[0], JARGON);
+  env.bus.emit("download-replacing", { match: { kind: "movie", tmdbId: 348 }, label: "Alien (1979)" });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(texts(env.client).filter((x) => /turned out to be a dud/.test(x)).length, 1, "not again within 12 hours");
+  env.notifier.stop();
+});

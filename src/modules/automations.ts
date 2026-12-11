@@ -30,6 +30,7 @@ import { BadFileCheck, badFileFor, replaceFile, type BadFile } from "../auto/bad
 import { parseVerdict, secondOpinion } from "../auto/aiJobs.js";
 import { HealthWatch } from "../auto/health.js";
 import { MissingFiller } from "../auto/missingFiller.js";
+import { CleanuparrWatch } from "../auto/cleanuparrWatch.js";
 import { QueueDoctor } from "../auto/queueDoctor.js";
 import { AutoRunner, type AutoJob, type AutoKey, type Report } from "../auto/runner.js";
 import { ADMIN } from "./parents.js";
@@ -54,7 +55,7 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
 
   // ---- reports ------------------------------------------------------------------------------
 
-  async function report(job: AutoJob, r: Report) {
+  async function report(job: Pick<AutoJob, "name">, r: Report) {
     const ch = await channel(logChannel());
     const text = r.lines.join("\n");
     if (ch) {
@@ -297,6 +298,17 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
         : `Asked the admins to OK replacing ${f.label} (${job.reason}). Nothing is deleted until one says yes.`;
     };
   }
+  // Cleanuparr's strikes and removals (POST /webhook/cleanuparr): it fixes the queue, the bot
+  // tells requesters and steps in when a title keeps failing. Not a scheduled job: it runs on events.
+  const cleanuparr = vids.length
+    ? new CleanuparrWatch({
+        apps,
+        store,
+        maxTries: cfg.auto.maxTries,
+        aiTask: () => ctx.hooks?.aiTask,
+        onReplacing: (match, label) => ctx.bus.emit("download-replacing", { match, label }),
+      })
+    : undefined;
   const health = new HealthWatch({ apps, plex: cfg.plex, store, diskMinGb: cfg.auto.diskMinGb });
   const jobs: AutoJob[] = [
     {
@@ -465,7 +477,14 @@ export function automations(ctx: AppContext): ReturnType<ModuleFactory> {
       // A new file was imported: check it soon rather than at the next sweep.
       ctx.notifier.subscribe((ev) => {
         if (ev.type === "media" && (ev.source === "radarr" || ev.source === "sonarr")) runner.soon("badfiles");
+        if (ev.type === "cleanuparr" && cleanuparr)
+          void cleanuparr
+            .handle(ev)
+            .then((r) => (r && r.lines.length ? report({ name: "Cleanuparr" }, r) : undefined))
+            .catch((err) => log.warn(`auto: couldn't act on a Cleanuparr event: ${(err as Error).message}`));
       });
+      if (cleanuparr?.lastEventAt() && runner.isOn("queue"))
+        log.warn("auto: Cleanuparr is sending events and the queue doctor is on too: both will act on the same downloads. Set AUTO_QUEUE_DOCTOR=false.");
       const on = runner
         .status()
         .filter((s) => s.on)

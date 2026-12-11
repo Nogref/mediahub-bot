@@ -6,7 +6,7 @@ Every sender posts JSON to:
 http://mediahub-bot:8787/webhook/<service>?secret=<WEBHOOK_SECRET>
 ```
 
-`<service>` is one of `seerr`, `tautulli`, `radarr`, `sonarr`, `lidarr` or `aurral`. Instead of `?secret=`, a sender can present the secret as an `X-Webhook-Secret: …` or `Authorization: Bearer …` header. Every setup below has a **Test** button. A test shows up as a small "webhook connected" notice in the admin channel.
+`<service>` is one of `seerr`, `tautulli`, `radarr`, `sonarr`, `lidarr`, `aurral` or `cleanuparr`. Instead of `?secret=`, a sender can present the secret as an `X-Webhook-Secret: …` or `Authorization: Bearer …` header. Every setup below has a **Test** button. A test shows up as a small "webhook connected" notice in the admin channel.
 
 **Public announcements are off by default.** With them off, webhooks still feed the admin notices and make request trackers update straight away, but nothing new is posted in the announcements channel. Turn them on with `/setup announcements mode:on`.
 
@@ -81,6 +81,19 @@ Settings → Notifications → Webhooks → **Add**
   ```
 - **Events**: **Request available**. The bot ignores the others (track added, flows, discovery, artist added), so leave them off.
 - Use **Send test** to check it.
+
+## Cleanuparr (if it cleans your queue)
+
+Cleanuparr can't send a plain webhook, so the bot answers as if it were a **Gotify** server. What it does with the events is in [Automations](automations.md#working-with-cleanuparr).
+
+Settings → Notifications → **Add → Gotify**
+
+- **Server URL**: `http://mediahub-bot:8787/webhook/cleanuparr` (Cleanuparr adds `/message?token=…` itself)
+- **Application Token**: your `WEBHOOK_SECRET`
+- **Events**: **Queue item deleted** and the **strike** events (failed import, stalled, slow, errored). The bot ignores the rest, so they can stay off.
+- Press **Test**: a "Cleanuparr is connected" notice shows up in the admin channel.
+
+If you already get Cleanuparr's own notifications in a Discord channel, you'll now hear about removals from the bot as well; turn one of them off. Apprise in API mode works too: server URL `http://mediahub-bot:8787/webhook/cleanuparr`, key = your `WEBHOOK_SECRET`.
 
 ## Wizarr
 

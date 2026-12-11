@@ -5,8 +5,8 @@
  * not fixed) or, for second opinions, a VERDICT line. Rules always go first;
  * these are for where a rule has run out:
  *
- *  - pickRelease: the queue doctor fixed a title AUTO_MAX_TRIES times this week
- *    and it's stuck again: choose a clearly different copy.
+ *  - pickRelease: the queue doctor (or Cleanuparr) removed a title's download
+ *    AUTO_MAX_TRIES times this week: choose a clearly different copy.
  *  - missingCheck: the missing search has tried a title 4+ times with nothing
  *    found: look for a setup problem rather than "nobody has it".
  *  - secondOpinion: the bad-file check flagged a file: is it really bad?
@@ -18,9 +18,9 @@
 
 const RULES = "Don't delete files, don't change any settings, quality profiles or indexers, and stick to this one title.";
 
-export function pickRelease(j: { label: string; ref?: string; app: string; failed: string[]; tries: number }): string {
+export function pickRelease(j: { label: string; ref?: string; app: string; failed: string[]; tries: number; by?: string }): string {
   return [
-    `**${j.label}** keeps getting stuck in ${j.app}: the queue doctor has removed a failed or stalled download for it ${j.tries} times this week, and the latest one has been removed too.`,
+    `**${j.label}** keeps getting stuck in ${j.app}: ${j.by ?? "the queue doctor"} has removed a failed or stalled download for it ${j.tries} times this week, and the latest one has been removed too.`,
     `Releases that failed: ${j.failed.map((r) => `"${r}"`).join(", ") || "(not recorded)"}.`,
     j.ref ? `Its ref: ${j.ref}.` : "Find its ref with find_title.",
     "Use list_releases to see every copy out there, then grab_release one that's clearly different from those that failed: another release group, the other protocol (usenet instead of torrent, or the reverse), a torrent with plenty of seeders, and a sensible size for the quality. Don't pick one that's rejected for being blocklisted or the wrong title.",

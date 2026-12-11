@@ -5,6 +5,7 @@
  */
 import { MessageFlags, type MessageComponentInteraction } from "discord.js";
 import type { BotModule } from "../core/module.js";
+import type { MatchKeys } from "../core/db.js";
 import { log } from "../core/logger.js";
 import type { ModuleFactory } from "../core/module.js";
 import { dmFallbackChannel } from "../notify/announce.js";
@@ -80,6 +81,11 @@ export const requestTracker: ModuleFactory = (ctx) => {
     engine
       .track(e.id, { reply: e.reply, note: e.note })
       .catch((err) => log.error(`requests: couldn't start a tracker for #${e.id}: ${(err as Error).message}`));
+  });
+
+  // Cleanuparr threw out a bad copy and another is on its way: progress, not a stall.
+  bus.on("download-replacing", (e: { match: MatchKeys; label: string }) => {
+    for (const r of store.findPending(e.match)) void engine.replacing(r.id).catch(() => undefined);
   });
 
   // A webhook said something arrived: check matching trackers now rather than on the next pass.

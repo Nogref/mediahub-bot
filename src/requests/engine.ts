@@ -357,6 +357,24 @@ export class RequestEngine {
     });
   }
 
+  /**
+   * Cleanuparr threw out a bad copy and another is being looked for. That's progress, not a
+   * stall: the clock restarts, and the requester hears about it (at most twice a day).
+   */
+  async replacing(requestId: number) {
+    await this.exclusive(requestId, async () => {
+      const r = this.d.store.requestById(requestId);
+      const t = this.d.tstore.get(requestId);
+      if (!r || !t || RQ_FINAL.includes(t.state)) return;
+      this.restartClock(t);
+      const tell = !t.retryNoteAt || Date.now() - t.retryNoteAt >= 12 * HOUR;
+      if (tell) t.retryNoteAt = Date.now();
+      this.d.tstore.save(t);
+      if (tell) await this.say(r, `🔁 The copy I found for **${requestLabel(r)}** turned out to be a dud, so I'm finding another one.`);
+    });
+    await this.tick(requestId).catch(() => undefined);
+  }
+
   /** The key the queue doctor uses for this title (see auto/runner.ts claims). */
   private titleKey(r: TrackedRequest) {
     return r.kind === "movie" && r.tmdbId ? `movie:${r.tmdbId}` : r.kind === "tv" && r.tvdbId ? `tv:${r.tvdbId}` : undefined;

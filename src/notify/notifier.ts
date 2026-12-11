@@ -78,7 +78,7 @@ export class Notifier {
           log.error("notify: event listener failed", err);
         }
       }
-      if (ev.type === "issue") continue;
+      if (ev.type === "issue" || ev.type === "cleanuparr") continue;
       if (ev.type === "alert" && this.alertFilters.some((f) => f(ev))) {
         log.debug(`notify: alert "${ev.title}" handled elsewhere, not posting`);
         continue;

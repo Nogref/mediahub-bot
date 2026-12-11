@@ -407,6 +407,11 @@ test("webhook server: secret enforced, unknown service 404, events reach the not
   assert.deepEqual(await ok.json(), { ok: true, accepted: 1 });
   const play = await fetch(url("tautulli", "?secret=s3cret"), { method: "POST", body: JSON.stringify({ action: "play", media_type: "movie", title: "X" }) });
   assert.deepEqual(await play.json(), { ok: true, accepted: 0 });
+  // Cleanuparr talks to the bot as if it were a Gotify server (token = the secret) or an Apprise API (key = the secret).
+  const cleanBody = JSON.stringify({ title: "Test Notification from Cleanuparr", message: "Hi.\n\n**Provider type:** Gotify" });
+  assert.equal((await fetch(url("cleanuparr/message", "?token=nope"), { method: "POST", body: cleanBody })).status, 401);
+  assert.deepEqual(await (await fetch(url("cleanuparr/message", "?token=s3cret"), { method: "POST", body: cleanBody })).json(), { ok: true, accepted: 2 });
+  assert.deepEqual(await (await fetch(url("cleanuparr/notify/s3cret"), { method: "POST", body: cleanBody })).json(), { ok: true, accepted: 2 });
   const health = await fetch(`http://127.0.0.1:${port}/healthz`);
   assert.equal(health.status, 200);
   assert.deepEqual((await health.json()).commands, { ok: false, error: "Missing Access", hint: "re-invite" });

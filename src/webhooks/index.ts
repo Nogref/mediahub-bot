@@ -5,6 +5,7 @@
 import type { InboundEvent } from "../notify/events.js";
 import { parseLidarr, parseRadarr, parseSonarr } from "./arr.js";
 import { parseAurral } from "./aurral.js";
+import { parseCleanuparr } from "./cleanuparr.js";
 import { parseSeerr } from "./seerr.js";
 import { parseTautulli } from "./tautulli.js";
 
@@ -17,4 +18,5 @@ export const webhookParsers: Record<string, WebhookParser> = {
   sonarr: parseSonarr,
   lidarr: parseLidarr,
   aurral: parseAurral,
+  cleanuparr: parseCleanuparr,
 };

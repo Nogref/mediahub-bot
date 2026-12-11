@@ -8,6 +8,8 @@ import { arrApps } from "../dist/auto/arr.js";
 import { diagnose, groupQueue, QueueDoctor } from "../dist/auto/queueDoctor.js";
 import { audioLanguages, BadFileCheck, inspect, replaceFile, runtimeSeconds } from "../dist/auto/badFiles.js";
 import { MissingFiller, backoff } from "../dist/auto/missingFiller.js";
+import { CleanuparrWatch } from "../dist/auto/cleanuparrWatch.js";
+import { cleanuparrEvent } from "../dist/webhooks/cleanuparr.js";
 import { HealthWatch, arrProblems, diskProblems } from "../dist/auto/health.js";
 import { Approvals } from "../dist/auto/approvals.js";
 import { parseVerdict } from "../dist/auto/aiJobs.js";
@@ -30,8 +32,8 @@ let S;
 function reset() {
   S = {
     calls: [],
-    radarr: { queue: [], history: [], movies: {}, health: [], disk: [], manual: {}, histMovie: [] },
-    sonarr: { queue: [], history: [], episodes: {}, files: {}, series: {}, health: [], disk: [], missing: [], histSeries: [] },
+    radarr: { queue: [], history: [], movies: {}, health: [], disk: [], manual: {}, histMovie: [], byDownload: {} },
+    sonarr: { queue: [], history: [], episodes: {}, files: {}, series: {}, health: [], disk: [], missing: [], histSeries: [], byDownload: {} },
     plex: { mappingState: "mapped" },
     ntfy: [],
   };
@@ -70,6 +72,7 @@ before(async () => {
       if (req.method === "POST" && p === "/command") return json(res, 201, { id: 1, name: body.name });
       if (req.method === "GET" && p === "/manualimport") return json(res, 200, st.manual[u.searchParams.get("downloadId")] ?? []);
       if (req.method === "GET" && p === "/history/since") return json(res, 200, st.history);
+      if (req.method === "GET" && p === "/history") return json(res, 200, { records: st.byDownload[u.searchParams.get("downloadId")] ?? [] });
       if (req.method === "GET" && p === "/history/movie") return json(res, 200, st.histMovie);
       if (req.method === "GET" && p === "/history/series") return json(res, 200, st.histSeries);
       if (req.method === "POST" && p.startsWith("/history/failed/")) return json(res, 200, {});
@@ -925,4 +928,96 @@ test("bad files: the AI gives a second opinion (and can clear a flag); the AI's 
 
   assert.deepEqual(parseVerdict("blah\n**VERDICT: fine** — ok"), { fine: true, why: "ok" });
   assert.equal(parseVerdict("no verdict here"), undefined);
+});
+
+test("Cleanuparr: a removal is traced to its title for the trackers; a title that keeps failing gets one AI pick, then the admins", async () => {
+  reset();
+  let now = Date.now();
+  const store = new Store(tmpDir());
+  const jobs = [];
+  const replacing = [];
+  let answer = { fixed: true, summary: "grabbed a well-seeded copy from another group." };
+  const watch = new CleanuparrWatch({
+    apps: appsFor(),
+    store,
+    maxTries: 2,
+    now: () => now,
+    aiTask: () => async (j) => (jobs.push(j), answer),
+    onReplacing: (match, label) => replacing.push({ match, label }),
+  });
+  // Radarr keeps hashes in upper case; Cleanuparr sends lower case.
+  const movieHist = (n) => [
+    { movieId: 7, downloadId: `HASH${n}`, sourceTitle: `Dune.2021.BAD-${n}`, movie: { id: 7, title: "Dune", year: 2021, tmdbId: 438631 } },
+  ];
+  const removed = (n, reason = "Stalled") =>
+    cleanuparrEvent({
+      title: `Deleting item from queue with reason: ${reason}`,
+      message: `Dune.2021.BAD-${n}\n\n**Reason:** ${reason}\n\n**Removed from client?:** True\n\n**Hash:** hash${n}\n\n**Instance type:** Radarr\n\n**Url:** http://radarr/`,
+    });
+  for (let n = 0; n < 6; n++) S.radarr.byDownload[`HASH${n}`] = movieHist(n);
+
+  // A strike: nothing counted, nobody told.
+  const strike = cleanuparrEvent({
+    title: "Strike received with reason: Stalled",
+    message: "Dune.2021.BAD-0\n\n**Strike count:** 1\n\n**Hash:** hash0\n\n**Instance type:** Radarr",
+  });
+  assert.equal(await watch.handle(strike), undefined);
+  assert.equal(replacing.length, 0);
+  assert.ok(watch.lastEventAt(), "it remembers Cleanuparr is talking to it");
+
+  // First removal: the trackers hear, no report (Cleanuparr's own alert covers it).
+  assert.equal(await watch.handle(removed(0)), undefined);
+  assert.deepEqual(replacing[0], { match: { kind: "movie", tmdbId: 438631 }, label: "Dune (2021)" });
+  assert.equal(calls("GET", "/radarr/api/v3/history").at(-1).query.downloadId, "HASH0");
+  assert.equal(calls("DELETE", "/queue").length, 0, "it never removes anything itself");
+
+  // Second within the week: AUTO_MAX_TRIES reached, the AI picks a different copy once.
+  now += HOUR;
+  const r = await watch.handle(removed(1, "FailedImport"));
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].by, "Cleanuparr");
+  assert.match(
+    jobs[0].text,
+    /Cleanuparr has removed a failed or stalled download for it 2 times[\s\S]*"Dune\.2021\.BAD-0", "Dune\.2021\.BAD-1"[\s\S]*movie\/438631/,
+  );
+  assert.match(r.lines.join(), /🤖 \*\*Dune \(2021\)\*\*.*picked a different one: grabbed a well-seeded copy/);
+
+  // Keeps failing after that: no second AI pick this week; the admins are asked once.
+  answer = { fixed: false, summary: "nothing else out there." };
+  now += HOUR;
+  assert.equal(await watch.handle(removed(2)), undefined);
+  now += HOUR;
+  const last = await watch.handle(removed(3));
+  assert.equal(jobs.length, 1);
+  assert.match(last.lines.join(), /🛑 \*\*Dune \(2021\)\*\*.*Cleanuparr removed 2 bad copies this week.*needs a look/);
+  now += HOUR;
+  assert.equal(await watch.handle(removed(4)), undefined, "told once");
+
+  // A hash the arrs don't know: nothing happens.
+  const unknown = cleanuparrEvent({ title: "Deleting item from queue with reason: Stalled", message: "X\n\n**Hash:** zz\n\n**Instance type:** Sonarr" });
+  assert.equal(await watch.handle(unknown), undefined);
+  store.close();
+});
+
+test("Cleanuparr: episodes are traced through Sonarr's history", async () => {
+  reset();
+  const store = new Store(tmpDir());
+  const replacing = [];
+  const watch = new CleanuparrWatch({ apps: appsFor(), store, maxTries: 3, onReplacing: (match, label) => replacing.push({ match, label }) });
+  const series = { id: 3, title: "Severance", tvdbId: 371980, tmdbId: 95396 };
+  S.sonarr.byDownload.PACK = [1, 2].map((e) => ({
+    seriesId: 3,
+    episodeId: 30 + e,
+    downloadId: "PACK",
+    series,
+    episode: { id: 30 + e, seasonNumber: 2, episodeNumber: e },
+  }));
+  const t = await watch.target({ hash: "pack", app: "sonarr" });
+  assert.deepEqual(t.episodeIds, [31, 32]);
+  assert.equal(t.label, "Severance · Season 2 (2 episodes)");
+  await watch.handle(
+    cleanuparrEvent({ title: "Deleting item from queue with reason: Stalled", message: "Sev.S02\n\n**Hash:** pack\n\n**Instance type:** Sonarr" }),
+  );
+  assert.deepEqual(replacing[0].match, { kind: "tv", tvdbId: 371980, tmdbId: 95396 });
+  store.close();
 });
